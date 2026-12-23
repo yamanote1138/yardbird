@@ -35,8 +35,9 @@ const BRAKE_STEP_MS = 100
 
 // Event surface for the UI to subscribe to (toast notifications).
 export interface JmriEvent {
-  kind: 'preemptive-release' | 'unexpected-disconnect-released'
+  kind: 'preemptive-release' | 'unexpected-disconnect-released' | 'server-message'
   names: string[]
+  message?: string // server-message: text JMRI sent unprompted
 }
 
 // Singleton state
@@ -91,7 +92,7 @@ const powerByPrefix = ref<Map<string, PowerState>>(new Map())
 function emitJmriEvent(ev: JmriEvent) {
   // Reassign to a fresh object so Vue watchers see the change even if names happen
   // to match a prior event.
-  lastEvent.value = { kind: ev.kind, names: [...ev.names] }
+  lastEvent.value = { kind: ev.kind, names: [...ev.names], message: ev.message }
 }
 
 // powerCapable is false for connections known not to supply track power and undefined when
@@ -106,6 +107,12 @@ async function discoverCommandStations(): Promise<CommandStation[]> {
     logger.warn('Failed to discover command stations:', error)
     return []
   }
+}
+
+// Unsolicited text JMRI pushes to clients (the 'notification' event); blank messages are ignored.
+export function serverMessageEvent(data: { message?: unknown } | null | undefined): JmriEvent | null {
+  const message = typeof data?.message === 'string' ? data.message.trim() : ''
+  return message ? { kind: 'server-message', names: [], message } : null
 }
 
 // JMRI reports UNKNOWN while a power command is in flight, then the real state a moment later
@@ -329,6 +336,11 @@ export function useJmri() {
 
     jmriClient.on('error', (error: any) => {
       logger.error('JMRI client error:', error)
+    })
+
+    jmriClient.on('notification', (data) => {
+      const ev = serverMessageEvent(data)
+      if (ev) emitJmriEvent(ev)
     })
 
     jmriClient.on('debug', (message: string) => {

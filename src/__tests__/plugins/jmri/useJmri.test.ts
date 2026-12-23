@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { useJmri, ConnectionState, nextCommandStationPower } from '@/plugins/jmri'
+import { useJmri, ConnectionState, nextCommandStationPower, serverMessageEvent } from '@/plugins/jmri'
 import { PowerState, LightState, SensorState } from 'jmri-client'
 
 const MOCK_SETTINGS = {
@@ -282,5 +282,21 @@ describe('command stations', () => {
     await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
     disconnect()
     expect(discoveredStations.value).toEqual([])
+  })
+})
+
+describe('serverMessageEvent', () => {
+  it('turns a JMRI notification into a server-message event', () => {
+    expect(serverMessageEvent({ message: '  Layout saved  ' })).toEqual({
+      kind: 'server-message',
+      names: [],
+      message: 'Layout saved',
+    })
+  })
+
+  it('ignores blank or malformed notifications', () => {
+    expect(serverMessageEvent({ message: '   ' })).toBeNull()
+    expect(serverMessageEvent({ message: 42 })).toBeNull()
+    expect(serverMessageEvent(null)).toBeNull()
   })
 })

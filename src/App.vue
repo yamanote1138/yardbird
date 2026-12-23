@@ -150,6 +150,14 @@ watch(jmriLastEvent, (ev) => {
       icon: 'i-mdi-eye-off',
       duration: 8000,
     })
+  } else if (ev.kind === 'server-message') {
+    toast.add({
+      title: 'Message from JMRI',
+      description: ev.message,
+      color: 'info',
+      icon: 'i-mdi-message-text',
+      duration: 8000,
+    })
   } else if (ev.kind === 'unexpected-disconnect-released') {
     toast.add({
       title: 'Connection lost',
