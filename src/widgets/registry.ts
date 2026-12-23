@@ -68,6 +68,17 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetDefinition> = {
     component: () => import('@/plugins/jmri/components/ClockWidget.vue'),
   },
 
+  'jmri-memory': {
+    type: 'jmri-memory',
+    name: 'Memory',
+    icon: 'i-mdi-memory',
+    plugin: 'jmri',
+    defaultSize: { x: 0, y: 0, w: 2, h: 1 },
+    minSize: { w: 2, h: 1 },
+    hasConfig: true,
+    component: () => import('@/plugins/jmri/components/MemoryWidget.vue'),
+  },
+
   'jmri-power': {
     type: 'jmri-power',
     name: 'Command Station',

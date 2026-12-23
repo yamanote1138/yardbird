@@ -67,7 +67,7 @@ src/
 │   │   ├── useRecentLocos.ts       — Last 5 acquired locos (localStorage yardbird:recentLocos)
 │   │   └── components/
 │   │       ├── ThrottleWidget.vue, ThrottleCard.vue
-│   │       ├── TurnoutWidget.vue, LightWidget.vue, SensorWidget.vue, ClockWidget.vue, PowerWidget.vue
+│   │       ├── TurnoutWidget.vue, LightWidget.vue, SensorWidget.vue, ClockWidget.vue, MemoryWidget.vue, PowerWidget.vue
 │   │       └── RosterCard.vue, LocomotiveHeader.vue
 │   └── homeassistant/
 │       ├── index.ts                — useHomeAssistant composable (singleton)
@@ -171,7 +171,7 @@ interface StoredConfig {
   tabs: TabConfig[]   // TabConfig now includes widgets: WidgetInstance[]
 }
 
-type WidgetType = 'jmri-power' | 'jmri-throttle' | 'jmri-turnout' | 'jmri-light' | 'jmri-sensor' | 'jmri-clock' | 'ha-entity'
+type WidgetType = 'jmri-power' | 'jmri-throttle' | 'jmri-turnout' | 'jmri-light' | 'jmri-sensor' | 'jmri-clock' | 'jmri-memory' | 'ha-entity'
 
 interface WidgetInstance {
   id: string                        // crypto.randomUUID()

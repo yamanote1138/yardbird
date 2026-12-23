@@ -50,6 +50,7 @@ src/
 │       ├── TurnoutConfig.vue
 │       ├── LightConfig.vue
 │       ├── SensorConfig.vue
+│       ├── MemoryConfig.vue
 │       ├── HaEntityConfig.vue
 │       └── PowerConfig.vue
 │
@@ -64,6 +65,7 @@ src/
 │   │       ├── LightWidget.vue
 │   │       ├── SensorWidget.vue
 │   │       ├── ClockWidget.vue
+│   │       ├── MemoryWidget.vue
 │   │       ├── PowerWidget.vue
 │   │       ├── RosterCard.vue
 │   │       └── LocomotiveHeader.vue

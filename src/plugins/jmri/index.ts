@@ -827,6 +827,27 @@ export function useJmri() {
   }
 
   /**
+   * Set a memory's text value (null clears it)
+   */
+  async function setMemory(name: string, value: string | null) {
+    if (!jmriClient || connectionState.value !== ConnectionState.CONNECTED) {
+      logger.error('Cannot set memory: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info(`Setting memory ${name} to`, value)
+      await jmriClient.setMemory(name, value)
+      // JMRI sends the change back; also record it now so the UI never lags
+      const existing = jmriState.value.memories.get(name)
+      jmriState.value.memories.set(name, { ...(existing ?? { name }), value })
+    } catch (error) {
+      logger.error(`Failed to set memory ${name}:`, error)
+      throw error
+    }
+  }
+
+  /**
    * Toggle light state (ON <-> OFF)
    */
   async function toggleLight(name: string) {
@@ -1245,6 +1266,7 @@ export function useJmri() {
     fetchSensors,
     fetchMemories,
     toggleLight,
+    setMemory,
     acquireThrottle,
     idleThrottle,
     releaseThrottle,

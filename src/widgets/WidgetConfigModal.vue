@@ -51,6 +51,7 @@ const CONFIG_COMPONENTS: Record<string, () => Promise<Component>> = {
   'jmri-turnout':  () => import('@/widgets/config/TurnoutConfig.vue'),
   'jmri-light':    () => import('@/widgets/config/LightConfig.vue'),
   'jmri-sensor':   () => import('@/widgets/config/SensorConfig.vue'),
+  'jmri-memory':   () => import('@/widgets/config/MemoryConfig.vue'),
   'jmri-power':    () => import('@/widgets/config/PowerConfig.vue'),
   'ha-entity':     () => import('@/widgets/config/HaEntityConfig.vue'),
 }
