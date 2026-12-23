@@ -8,6 +8,7 @@ import { logger } from '@/utils/logger'
 import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData } from '@/types/jmri'
 
 import { JmriClient, PowerState, LightState } from 'jmri-client'
+import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
 import type { CommandStation, CommandStationsConfig } from '@/core/types'
 
 // Connection state enum
@@ -113,6 +114,33 @@ async function refreshAllZonePower(): Promise<void> {
 }
 
 /**
+ * Turn a roster entry from JMRI into the shape the UI uses.
+ * `thumbnailUrl` is undefined for an entry that has no icon (JMRI answers 404 for those).
+ */
+function toRosterEntry(entry: JmriRosterEntry): RosterEntry {
+  const address = parseInt(entry.address)
+  const thumbnailUrl = currentSettings?.mockEnabled
+    ? `/locomotives/${entry.name}.png`
+    : jmriClient?.getRosterIconUrl(entry, { maxHeight: 200 })
+
+  // Only keys with a label are shown; F0 is the headlight unless the entry says otherwise
+  const functionKeys: Record<string, string> = {}
+  for (const fn of entry.functionKeys) {
+    if (fn.label && fn.name) functionKeys[fn.name] = fn.label
+  }
+  if (!functionKeys.F0) functionKeys.F0 = 'Headlight'
+
+  return {
+    address,
+    name: entry.name || `Loco ${address}`,
+    road: entry.road || '',
+    number: entry.number || '',
+    thumbnailUrl,
+    functionKeys
+  }
+}
+
+/**
  * Main JMRI composable
  */
 export function useJmri() {
@@ -156,9 +184,15 @@ export function useJmri() {
     })
 
     // Set up event handlers
-    jmriClient.on('connected', async () => {
+    jmriClient.on('connected', () => {
       logger.info('JMRI client connected')
       connectionState.value = ConnectionState.CONNECTED
+    })
+
+    // `ready` comes after JMRI's greeting has passed the version check, on every connect and
+    // reconnect: the time to read the state JMRI holds.
+    jmriClient.on('ready', async () => {
+      if (!jmriClient) return
 
       // Fetch initial power state
       try {
@@ -192,6 +226,12 @@ export function useJmri() {
         await fetchLights()
       } catch (error) {
         logger.error('Failed to fetch lights on connect:', error)
+      }
+    })
+
+    jmriClient.on('compatibility', (result) => {
+      if (result.status !== 'supported') {
+        logger.warn(`JMRI compatibility: ${result.message}`)
       }
     })
 
@@ -536,7 +576,7 @@ export function useJmri() {
 
     try {
       logger.debug(`Setting throttle ${address} function F${fn} to ${state ? 'ON' : 'OFF'}`)
-      await jmriClient.setThrottleFunction(throttleId, `F${fn}`, state)
+      await jmriClient.setThrottleFunction(throttleId, `F${fn}` as ThrottleFunctionKey, state)
     } catch (error) {
       logger.error('Failed to set throttle function:', error)
       throw error
@@ -545,9 +585,6 @@ export function useJmri() {
 
   /**
    * Fetch roster from JMRI
-   *
-   * Note: JMRI servers return roster entries wrapped in {type, data, id} structure.
-   * Mock mode will be fixed to match this format: https://github.com/yamanote1138/jmri-client/issues/21
    */
   async function fetchRoster() {
     if (!jmriClient || connectionState.value !== ConnectionState.CONNECTED) {
@@ -561,55 +598,9 @@ export function useJmri() {
 
       // Process roster entries (don't acquire yet)
       for (const entry of roster) {
-        // JMRI server wraps entries in {type: "rosterEntry", data: {...}, id: number} structure
-        const entryData = entry.data
-
-        const address = parseInt(entryData.address)
-
-        const httpProtocol = currentSettings?.protocol === 'wss' ? 'https' : 'http'
-        const { host, port, mockEnabled } = currentSettings ?? { host: '', port: 0, mockEnabled: false }
-
-        let thumbnailUrl: string | undefined
-
-        if (mockEnabled) {
-          thumbnailUrl = `/locomotives/${entryData.name}.png`
-        } else {
-          thumbnailUrl = entryData.icon
-            ? `${httpProtocol}://${host}:${port}${entryData.icon}`
-            : entryData.name
-            ? `${httpProtocol}://${host}:${port}/roster/${encodeURI(entryData.name)}/icon?maxHeight=200`
-            : undefined
-        }
-
-        // Extract function keys from roster entry
-        // JMRI v5.x returns functionKeys as an array: [{ name: "F0", label: "headlight", lockable: true, ... }]
-        const rawFunctionKeys = entryData.functionKeys
-        const functionKeys: Record<string, string> = {}
-
-        if (Array.isArray(rawFunctionKeys)) {
-          for (const fn of rawFunctionKeys) {
-            if (fn.label && fn.name) {
-              functionKeys[fn.name] = fn.label
-            }
-          }
-        }
-
-        // Always include F0 as Headlight if not defined
-        if (!functionKeys.F0) {
-          functionKeys.F0 = 'Headlight'
-        }
-
-        logger.debug(`Function keys for ${entryData.name}:`, functionKeys)
-
-        const rosterEntry: RosterEntry = {
-          address,
-          name: entryData.name || `Loco ${address}`,
-          road: entryData.road || '',
-          number: entryData.number || '',
-          thumbnailUrl,
-          functionKeys
-        }
-        jmriState.value.roster.set(address, rosterEntry)
+        const rosterEntry = toRosterEntry(entry)
+        logger.debug(`Function keys for ${rosterEntry.name}:`, rosterEntry.functionKeys)
+        jmriState.value.roster.set(rosterEntry.address, rosterEntry)
       }
 
       logger.info(`Loaded ${roster.length} locomotives from roster`)
@@ -640,51 +631,21 @@ export function useJmri() {
         groupedRosterEntries.value.set(group.name, [])
       }
 
-      // JMRI's WebSocket API may return all entries regardless of the group param.
-      // Fetch per group but deduplicate by address; use each entry's own rosterGroups
-      // field as ground truth for group membership.
+      // An entry can be in several groups, so it can appear in several group lists.
+      // Keep one roster entry for each address, and use the entry's own rosterGroups
+      // field as the truth for group membership.
       const seenAddresses = new Set<number>()
 
       for (const group of namedGroups) {
         const entries = await jmriClient.getRosterEntriesByGroup(group.name)
 
         for (const entry of entries) {
-          const entryData = entry.data
-          const address = parseInt(entryData.address)
-          if (seenAddresses.has(address)) continue
-          seenAddresses.add(address)
+          const rosterEntry = toRosterEntry(entry)
+          if (seenAddresses.has(rosterEntry.address)) continue
+          seenAddresses.add(rosterEntry.address)
+          jmriState.value.roster.set(rosterEntry.address, rosterEntry)
 
-          let thumbnailUrl: string | undefined
-          if (mockEnabled) {
-            thumbnailUrl = `/locomotives/${entryData.name}.png`
-          } else {
-            thumbnailUrl = entryData.icon
-              ? `${httpProtocol}://${host}:${port}${entryData.icon}`
-              : entryData.name
-              ? `${httpProtocol}://${host}:${port}/roster/${encodeURI(entryData.name)}/icon?maxHeight=200`
-              : undefined
-          }
-          const rawFunctionKeys = entryData.functionKeys
-          const functionKeys: Record<string, string> = {}
-          if (Array.isArray(rawFunctionKeys)) {
-            for (const fn of rawFunctionKeys) {
-              if (fn.label && fn.name) functionKeys[fn.name] = fn.label
-            }
-          }
-          if (!functionKeys.F0) functionKeys.F0 = 'Headlight'
-          const rosterEntry: RosterEntry = {
-            address,
-            name: entryData.name || `Loco ${address}`,
-            road: entryData.road || '',
-            number: entryData.number || '',
-            thumbnailUrl,
-            functionKeys,
-          }
-          jmriState.value.roster.set(address, rosterEntry)
-
-          // Assign to groups using the entry's own rosterGroups array
-          const entryGroupNames: string[] = Array.isArray(entryData.rosterGroups) ? entryData.rosterGroups : []
-          for (const groupName of entryGroupNames) {
+          for (const groupName of entry.rosterGroups) {
             groupedRosterEntries.value.get(groupName)?.push(rosterEntry)
           }
         }
@@ -707,16 +668,17 @@ export function useJmri() {
 
     try {
       logger.info('Fetching turnouts from JMRI')
-      const turnouts = await jmriClient.listTurnouts()
+      // watch, not list: JMRI sends a turnout's changes only to a client that has asked for it by name
+      const turnouts = await jmriClient.watchTurnouts()
 
       // Process turnout entries
       for (const turnout of turnouts) {
         const turnoutData = {
           name: turnout.name,
-          userName: turnout.userName,
+          userName: turnout.userName ?? undefined,
           state: turnout.state ?? 0, // Default to UNKNOWN
           inverted: turnout.inverted,
-          comment: turnout.comment
+          comment: turnout.comment ?? undefined
         }
         jmriState.value.turnouts.set(turnout.name, turnoutData)
       }
@@ -739,12 +701,13 @@ export function useJmri() {
 
     try {
       logger.info('Fetching lights from JMRI')
-      const lights = await jmriClient.listLights()
+      // watch, not list: see fetchTurnouts
+      const lights = await jmriClient.watchLights()
 
       for (const light of lights) {
         const lightData: LightData = {
           name: light.name,
-          userName: light.userName,
+          userName: light.userName ?? undefined,
           comment: light.comment ?? undefined,
           state: light.state ?? LightState.UNKNOWN
         }
@@ -816,6 +779,9 @@ export function useJmri() {
       throttleIds.set(address, throttleId)
       logger.debug(`Acquired throttle ID: ${throttleId}`)
 
+      // JMRI's reply to the acquire holds the throttle's real speed, direction and function states
+      const initial = jmriClient.getThrottleState(throttleId)
+
       // Initialize functions from roster entry's functionKeys
       const functions: Record<string, ThrottleFunction> = {}
       logger.debug(`Initializing functions for ${rosterEntry.name} with functionKeys:`, rosterEntry.functionKeys)
@@ -824,9 +790,8 @@ export function useJmri() {
           functions[key] = {
             label,
             lockable: false,
-            value: false
+            value: initial?.functions.get(key as ThrottleFunctionKey) ?? false
           }
-          logger.debug(`  Added function ${key}: ${label}`)
         }
       }
       logger.debug(`Total functions initialized:`, Object.keys(functions).length)
@@ -834,9 +799,9 @@ export function useJmri() {
       // Create throttle from roster entry
       const throttle: Throttle = {
         ...rosterEntry,
-        speed: 0,
-        direction: true, // Direction.FORWARD (default, unverified)
-        directionVerified: false, // Will be verified when JMRI sends first update
+        speed: initial?.speed ?? 0,
+        direction: initial?.forward ?? true,
+        directionVerified: initial !== undefined, // JMRI reported it in the acquire reply
         functions,
         acquiredAt: Date.now(),
         prefix: prefix ?? '',
@@ -846,34 +811,6 @@ export function useJmri() {
       if ([30, 31, 32].includes(address)) {
         await setThrottleFunction(address, 31, true)
       }
-
-      // After a short yield, read any function states JMRI sent as unsolicited
-      // updates following acquisition. jmri-client stores these in its internal
-      // throttle cache via the throttle:updated event; we sync them into our state.
-      setTimeout(() => {
-        const clientState = jmriClient?.getThrottleState(throttleId)
-        const fnMap = clientState?.functions
-        if (!(fnMap instanceof Map) || fnMap.size === 0) return
-
-        const currentThrottle = jmriState.value.throttles.get(address)
-        if (!currentThrottle) return
-
-        const updatedFunctions = { ...currentThrottle.functions }
-        let anyUpdated = false
-        for (const [key, value] of fnMap.entries()) {
-          if (updatedFunctions[key]) {
-            updatedFunctions[key] = { ...updatedFunctions[key], value: !!value }
-          } else {
-            updatedFunctions[key] = { value: !!value, label: key, lockable: false }
-          }
-          anyUpdated = true
-        }
-
-        if (anyUpdated) {
-          jmriState.value.throttles.set(address, { ...currentThrottle, functions: updatedFunctions })
-          logger.debug(`Applied initial function states for ${rosterEntry.name}`)
-        }
-      }, 200)
     } catch (error) {
       logger.error(`Failed to acquire throttle for address ${address}:`, error)
       throw error
@@ -975,28 +912,16 @@ export function useJmri() {
       return { name, brakedFrom: startSpeed }
     }
 
-    if (startSpeed > 0.01) {
-      const steps = Math.max(1, Math.ceil(BRAKE_RAMP_MS / BRAKE_STEP_MS))
-      logger.info(`Braking ${name} from ${Math.round(startSpeed * 100)}% to 0 over ${BRAKE_RAMP_MS}ms`)
-      for (let i = 1; i <= steps; i++) {
-        if (connectionState.value !== ConnectionState.CONNECTED) break
-        const t = i / steps
-        const speed = Math.max(0, startSpeed * (1 - t))
-        try {
-          await jmriClient.setThrottleSpeed(throttleId, speed)
-        } catch (err) {
-          logger.warn(`brakeAndRelease: setThrottleSpeed failed mid-brake for ${name}:`, err)
-          break
-        }
-        if (i < steps) await new Promise(r => setTimeout(r, BRAKE_STEP_MS))
-      }
-    }
-
     try {
       if (jmriClient && connectionState.value === ConnectionState.CONNECTED) {
-        await jmriClient.setThrottleSpeed(throttleId, 0)
+        if (startSpeed > 0.01) {
+          logger.info(`Braking ${name} from ${Math.round(startSpeed * 100)}% to 0 over ${BRAKE_RAMP_MS}ms`)
+        } else {
+          await jmriClient.setThrottleSpeed(throttleId, 0)
+        }
         logger.info(`Releasing throttle for ${name}`)
-        await jmriClient.releaseThrottle(throttleId)
+        // jmri-client slows a moving locomotive to a stop first, and still releases if that fails
+        await jmriClient.releaseThrottle(throttleId, { brakeMs: BRAKE_RAMP_MS, brakeStepMs: BRAKE_STEP_MS })
       }
     } catch (err) {
       logger.warn(`brakeAndRelease: release failed for ${name} (socket likely gone):`, err)
@@ -1124,11 +1049,13 @@ export function useJmri() {
 
     logger.info('Disconnecting from JMRI')
 
-    try {
-      jmriClient.disconnect()
-    } catch (error) {
+    // Stop listening first. The client reports its close a moment after disconnect(), and by then
+    // a new client may exist: its late 'disconnected' event must not reset the new connection.
+    const closing = jmriClient
+    closing.removeAllListeners()
+    closing.disconnect().catch((error: unknown) => {
       logger.error('Error during disconnect:', error)
-    }
+    })
 
     // Remove DOM listeners so they don't leak across reconnect cycles.
     if (onVisibilityChange) {

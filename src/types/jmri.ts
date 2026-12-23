@@ -4,10 +4,9 @@ import { TurnoutState, LightState } from 'jmri-client'
 // Re-export for use in components
 export { TurnoutState, LightState }
 
-export enum Direction {
-  FORWARD = true,
-  REVERSE = false
-}
+// JMRI's throttle direction is a boolean: true is forward
+export const Direction = { FORWARD: true, REVERSE: false } as const
+export type Direction = boolean
 
 export interface RosterEntry {
   address: number;
