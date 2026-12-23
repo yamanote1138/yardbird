@@ -193,7 +193,7 @@ Import a `StoredConfig` file via the editor's Import button. The file is validat
 - Confirm `host` and `port` match your JMRI server
 - Browser and JMRI must be on the same network
 
-**Power zone shows UNKNOWN after connect**
+**Command station power shows UNKNOWN after connect**
 - JMRI does not reliably return named-connection power state via WebSocket
 - Toggle the button once — state will be correct from that point on
 
@@ -201,7 +201,7 @@ Import a `StoredConfig` file via the editor's Import button. The file is validat
 - If you imported a config while already connected, the command stations update automatically
 - If not, exit and reconnect — the new config is picked up on connect
 
-**DCC-EX / Trams power zone stays UNKNOWN**
+**DCC-EX / Trams command station stays UNKNOWN**
 - JMRI has lost its DCC-EX connection (common after power-cycling the command station)
 - Restart JMRI to restore the connection
 

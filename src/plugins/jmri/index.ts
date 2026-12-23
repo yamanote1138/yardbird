@@ -99,31 +99,31 @@ async function resolveCommandStations(config: CommandStationsConfig | undefined)
       prefix: c.prefix ?? ''
     }))
   } catch (error) {
-    logger.warn('Failed to discover system connections for power zones:', error)
+    logger.warn('Failed to discover system connections for command stations:', error)
     return []
   }
 }
 
 // JMRI reports UNKNOWN while a power command is in flight, then the real state a moment later
 // (seen live on DCC-EX); keep the last definite state until it settles. Returns null to ignore the event.
-export function nextZonePower(current: PowerState | undefined, incoming: PowerState): PowerState | null {
+export function nextCommandStationPower(current: PowerState | undefined, incoming: PowerState): PowerState | null {
   if (incoming === PowerState.UNKNOWN && current !== undefined && current !== PowerState.UNKNOWN) return null
   return incoming
 }
 
-async function refreshAllZonePower(): Promise<void> {
+async function refreshAllCommandStationPower(): Promise<void> {
   if (!jmriClient || commandStations.value.length === 0) return
   const newMap = new Map<string, PowerState>()
-  for (const zone of commandStations.value) {
+  for (const station of commandStations.value) {
     try {
-      const state = zone.prefix
-        ? await jmriClient.getPower(zone.prefix)
+      const state = station.prefix
+        ? await jmriClient.getPower(station.prefix)
         : await jmriClient.getPower()
-      logger.info(`[Power] Zone "${zone.name}" (prefix="${zone.prefix}") → state=${state}`)
-      newMap.set(zone.prefix, state)
+      logger.info(`[Power] Command station "${station.name}" (prefix="${station.prefix}") → state=${state}`)
+      newMap.set(station.prefix, state)
     } catch (err) {
-      logger.warn(`[Power] Zone "${zone.name}" (prefix="${zone.prefix}") query failed:`, err)
-      newMap.set(zone.prefix, PowerState.UNKNOWN)
+      logger.warn(`[Power] Command station "${station.name}" (prefix="${station.prefix}") query failed:`, err)
+      newMap.set(station.prefix, PowerState.UNKNOWN)
     }
   }
   powerByPrefix.value = newMap
@@ -219,15 +219,15 @@ export function useJmri() {
         logger.error('Failed to get initial power state:', error)
       }
 
-      // Resolve power zones and fetch per-zone power state
+      // Resolve command stations and fetch each one's power state
       try {
         commandStations.value = await resolveCommandStations(currentSettings?.commandStationsConfig)
         if (commandStations.value.length > 0) {
           logger.info(`Command stations resolved: ${commandStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
-          await refreshAllZonePower()
+          await refreshAllCommandStationPower()
         }
       } catch (error) {
-        logger.error('Failed to resolve power zones:', error)
+        logger.error('Failed to resolve command stations:', error)
       }
 
       // Fetch turnouts
@@ -347,16 +347,16 @@ export function useJmri() {
     jmriClient.on('power:changed', (state: PowerState, prefix?: string) => {
       logger.info(`Power state changed${prefix !== undefined ? ` [prefix="${prefix}"]` : ''}:`, state === 2 ? 'ON' : state === 4 ? 'OFF' : 'UNKNOWN')
 
-      const isZone = prefix !== undefined && commandStations.value.some(z => z.prefix === prefix)
-      if (isZone) {
+      const isCommandStation = prefix !== undefined && commandStations.value.some(z => z.prefix === prefix)
+      if (isCommandStation) {
         // setPower applies the state optimistically; this event confirms or corrects it
-        const next = nextZonePower(powerByPrefix.value.get(prefix), state)
+        const next = nextCommandStationPower(powerByPrefix.value.get(prefix), state)
         if (next !== null) powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, next)
       } else if (prefix === undefined || commandStations.value.length === 0) {
         jmriState.value.power = state
       }
-      // A prefixed event for a connection that is not a configured zone is ignored
-      // so it cannot clobber the default zone's state.
+      // A prefixed event for a connection that is not a configured command station is ignored
+      // so it cannot clobber the default command station's state.
     })
 
     jmriClient.on('turnout:changed', (name: string, state: any) => {
@@ -566,7 +566,7 @@ export function useJmri() {
         // Apply the state at once for a responsive button; the prefixed power:changed
         // event that follows is the source of truth and corrects it if needed.
         powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, powerState)
-        // Keep jmriState.power in sync when the default zone is toggled
+        // Keep jmriState.power in sync when the default command station is toggled
         if (!prefix) jmriState.value.power = powerState
       } else {
         const actualState = await jmriClient.getPower()
@@ -1235,7 +1235,7 @@ export function useJmri() {
     commandStations.value = await resolveCommandStations(config)
     if (commandStations.value.length > 0) {
       logger.info(`Command stations updated: ${commandStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
-      if (jmriClient) await refreshAllZonePower()
+      if (jmriClient) await refreshAllCommandStationPower()
     }
   }
 

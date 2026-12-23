@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { useJmri, ConnectionState, nextZonePower } from '@/plugins/jmri'
+import { useJmri, ConnectionState, nextCommandStationPower } from '@/plugins/jmri'
 import { PowerState, LightState, SensorState } from 'jmri-client'
 
 const MOCK_SETTINGS = {
@@ -235,19 +235,19 @@ describe('useJmri', () => {
   })
 })
 
-describe('nextZonePower', () => {
+describe('nextCommandStationPower', () => {
   it('accepts a definite state', () => {
-    expect(nextZonePower(PowerState.OFF, PowerState.ON)).toBe(PowerState.ON)
-    expect(nextZonePower(PowerState.ON, PowerState.OFF)).toBe(PowerState.OFF)
+    expect(nextCommandStationPower(PowerState.OFF, PowerState.ON)).toBe(PowerState.ON)
+    expect(nextCommandStationPower(PowerState.ON, PowerState.OFF)).toBe(PowerState.OFF)
   })
 
   it('ignores the transient UNKNOWN JMRI sends while a command is in flight', () => {
-    expect(nextZonePower(PowerState.ON, PowerState.UNKNOWN)).toBeNull()
-    expect(nextZonePower(PowerState.OFF, PowerState.UNKNOWN)).toBeNull()
+    expect(nextCommandStationPower(PowerState.ON, PowerState.UNKNOWN)).toBeNull()
+    expect(nextCommandStationPower(PowerState.OFF, PowerState.UNKNOWN)).toBeNull()
   })
 
   it('accepts UNKNOWN when nothing definite was known', () => {
-    expect(nextZonePower(undefined, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
-    expect(nextZonePower(PowerState.UNKNOWN, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
+    expect(nextCommandStationPower(undefined, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
+    expect(nextCommandStationPower(PowerState.UNKNOWN, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
   })
 })

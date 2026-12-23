@@ -28,7 +28,7 @@ describe('PowerConfig', () => {
     expect(updates?.[0]?.[0]).toEqual({ label: 'Track', prefix: 'DCC' })
   })
 
-  it('shows zone buttons when command stations are available', async () => {
+  it('shows command station buttons when command stations are available', async () => {
     await connectMockJmri()
     useJmri().commandStations.value = [{ name: 'DCC-EX', prefix: 'DCC' }]
     const wrapper = mountWithUI(PowerConfig, { props: { config: {} } })

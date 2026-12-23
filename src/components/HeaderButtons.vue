@@ -122,7 +122,7 @@
   <UModal v-model:open="showExitWarning" title="Power is still on" :ui="{ content: 'max-w-sm' }">
     <template #body>
       <p class="text-neutral-300 text-sm">
-        {{ activeZoneCount }} power zone{{ activeZoneCount !== 1 ? 's are' : ' is' }} still on.
+        {{ activeStationCount }} command station{{ activeStationCount !== 1 ? 's are' : ' is' }} still on.
         Turn off power before exiting?
       </p>
     </template>
@@ -205,31 +205,31 @@ const statusIcon = computed(() => {
 
 // ── Combined power button ─────────────────────────────────────────────────────
 
-function zoneState(prefix: string): PowerState {
+function stationPowerState(prefix: string): PowerState {
   return powerByPrefix.value.get(prefix) ?? PowerState.UNKNOWN
 }
 
-const activeZoneCount = computed(() => {
+const activeStationCount = computed(() => {
   if (commandStations.value.length > 0) {
-    return commandStations.value.filter(z => zoneState(z.prefix) === PowerState.ON).length
+    return commandStations.value.filter(z => stationPowerState(z.prefix) === PowerState.ON).length
   }
   return power.value === PowerState.ON ? 1 : 0
 })
 
 const combinedPowerLabel = computed(() =>
-  activeZoneCount.value > 0 ? `${activeZoneCount.value} on` : 'Power'
+  activeStationCount.value > 0 ? `${activeStationCount.value} on` : 'Power'
 )
 
 const combinedPowerColor = computed(() =>
-  activeZoneCount.value > 0 ? 'primary' : 'neutral'
+  activeStationCount.value > 0 ? 'primary' : 'neutral'
 )
 
 const combinedPowerIcon = computed(() =>
-  activeZoneCount.value > 0 ? 'i-heroicons-bolt' : 'i-mdi-power'
+  activeStationCount.value > 0 ? 'i-heroicons-bolt' : 'i-mdi-power'
 )
 
 const combinedPowerTitle = computed(() => {
-  const n = activeZoneCount.value
+  const n = activeStationCount.value
   const total = commandStations.value.length
   if (total > 0) {
     return n > 0
@@ -250,7 +250,7 @@ async function setPowerAll(state: 'on' | 'off') {
 async function handleCombinedPower() {
   isBusy.value = true
   try {
-    await setPowerAll(activeZoneCount.value > 0 ? 'off' : 'on')
+    await setPowerAll(activeStationCount.value > 0 ? 'off' : 'on')
   } catch (error) {
     logger.error('Error setting power:', error)
   } finally {
@@ -261,7 +261,7 @@ async function handleCombinedPower() {
 // ── Exit ──────────────────────────────────────────────────────────────────────
 
 function handleLogout() {
-  if (activeZoneCount.value > 0) {
+  if (activeStationCount.value > 0) {
     showExitWarning.value = true
   } else {
     emit('logout')

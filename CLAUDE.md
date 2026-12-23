@@ -36,7 +36,7 @@ v8.7.1 — gridstack 14 and refreshed docs
 ```
 src/
 ├── core/
-│   ├── types.ts          — StoredConfig, WidgetInstance, plugin configs, PowerZone types
+│   ├── types.ts          — StoredConfig, WidgetInstance, plugin configs, command station types
 │   ├── useConfig.ts      — Pure localStorage manager: sanitize on load, needsSetup, applyImport, save()
 │   └── useYamlConfig.ts  — Stateless YAML import/export: sanitize(), importYaml(), exportYaml()
 │
@@ -127,15 +127,15 @@ public/
    - Last-used loco sticks (overwrites widget config); recent locos recorded on successful acquire in `RosterCard`
    - `ThrottleConfig` disables addresses held by other throttle widgets (looked up via `useWidgetConfig().pending.widgetId`)
 
-5. **Power Zones**
-   - `powerZones` in YAML defines per-connection power buttons; three modes: explicit array, `discover: true`, or omit for single button
-   - Per-zone state tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string, `""` = default connection)
-   - JMRI does not reliably return named-connection power state via WebSocket prefix queries — zone state is applied **optimistically** after `setPower()` for an instant button, then confirmed by the prefixed event below
-   - jmri-client 6 emits `power:changed (state, prefix)`; a prefixed event updates that zone only (`nextZonePower` ignores the transient UNKNOWN JMRI sends while a command is in flight). Verified live on production DCC-EX (2026-12-23)
-   - Do not configure a programming-only connection (e.g. a PR4, prefix `L`) as a zone: on JMRI 5.19.2 a power command to it throws a ClassCastException in JMRI (`DCCppThrottleManager` cannot be cast to `LnPr2ThrottleManager`) and JMRI closes the socket. `discover: true` lists every connection, so pick zones explicitly when one is present
-   - Initial zone states are queried on connect; UNKNOWN is acceptable until first toggle
+5. **Command Stations (power)**
+   - `commandStations` in the config defines per-connection power buttons; three modes: explicit array, `discover: true`, or omit for single button
+   - Per-command-station state tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string, `""` = default connection)
+   - JMRI does not reliably return named-connection power state via WebSocket prefix queries — command station state is applied **optimistically** after `setPower()` for an instant button, then confirmed by the prefixed event below
+   - jmri-client 6 emits `power:changed (state, prefix)`; a prefixed event updates that command station only (`nextCommandStationPower` ignores the transient UNKNOWN JMRI sends while a command is in flight). Verified live on production DCC-EX (2026-12-23)
+   - Do not configure a programming-only connection (e.g. a PR4, prefix `L`) as a command station: on JMRI 5.19.2 a power command to it throws a ClassCastException in JMRI (`DCCppThrottleManager` cannot be cast to `LnPr2ThrottleManager`) and JMRI closes the socket. `discover: true` lists every connection, so pick zones explicitly when one is present
+   - Initial command station states are queried on connect; UNKNOWN is acceptable until first toggle
    - Uses official `PowerState` enum from jmri-client (0=UNKNOWN, 2=ON, 4=OFF)
-   - Three-state UI per zone: ON (primary/blue), OFF (neutral/grey), UNKNOWN (warning/yellow)
+   - Three-state UI per command station: ON (primary/blue), OFF (neutral/grey), UNKNOWN (warning/yellow)
 
 7. **Green Colour Override**
    - `main.css` overrides `--ui-color-success-*` variables with YardBird greens (`#a1c54b` / `#98c130`)
@@ -349,10 +349,10 @@ Set `mock: true` in the JMRI connection config on the setup screen.
 
 ## JMRI Integration Notes
 
-- **Connection lifecycle**: autoConnect off → manual connect → resolve power zones → fetch power/turnouts/lights → fetch roster
+- **Connection lifecycle**: autoConnect off → manual connect → resolve command stations → fetch power/turnouts/lights → fetch roster
 - **Throttles**: created on-demand by DCC address; stored in Map
 - **Lights**: LCC-based, independent of DCC power; fetched and subscribed on connect via `watchLights()`; sensors the same way via `watchSensors()` (state tracks `lastChanged`/`lastActive` for short pulses such as beam breaks)
-- **Power zones**: `getSystemConnections()` is only called when `discover: true` — avoid calling it unconditionally as it can time out on some JMRI versions
+- **Command stations**: `getSystemConnections()` is only called when `discover: true` — avoid calling it unconditionally as it can time out on some JMRI versions
 - **DCC-EX reconnect**: if JMRI loses its connection to DCC-EX (e.g. command station power-cycled), JMRI does NOT auto-reconnect — restart JMRI to restore. Affected power zones show UNKNOWN in this state.
 - **DC loco PWM control (addresses 30–32)**: DCC-EX DC mode locos use F29/F30/F31 to set PWM frequency (Default/High Freq/Supersonic). `ThrottleCard` shows dedicated mutually exclusive PWM buttons instead of standard function buttons for these addresses; F31 (Supersonic) is set automatically on acquire. Requires jmri-client 5.2+ for F29+ support.
 
@@ -362,7 +362,7 @@ Set `mock: true` in the JMRI connection config on the setup screen.
 - Ensure `commandStation` in the JMRI connection config matches the DCC-EX prefix in JMRI Preferences → Connections
 - Enable `debug: true` in the connection settings and check the browser console for acquisition errors
 
-**Power zone shows UNKNOWN after connect**
+**Command station power shows UNKNOWN after connect**
 - JMRI doesn't reliably return named-connection power state via WebSocket — this is expected
 - Toggle the button once to set a known state
 
