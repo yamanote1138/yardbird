@@ -273,7 +273,7 @@ const handleConnect = async () => {
       commandStationsConfig: jmri.commandStations,
     }
 
-    let connectionTimeout: NodeJS.Timeout | null = null
+    let connectionTimeout: ReturnType<typeof setTimeout> | null = null
     let hasHandledError = false
 
     const handleConnectionError = async (message: string) => {

@@ -84,7 +84,7 @@ function initGrid() {
   const el = gridEl.value
   if (!el) return
 
-  grid = GridStack.init(
+  const g = GridStack.init(
     {
       column: 12,
       columnOpts: {
@@ -106,11 +106,14 @@ function initGrid() {
     el,
   )
 
-  grid.on('change', (_: Event, nodes: GridStackNode[]) => {
+  if (!g) return
+  grid = g
+
+  g.on('change', (_: Event, nodes: GridStackNode[]) => {
     syncPositions(nodes)
   })
 
-  grid.on('dropped', (_: Event, _prev: GridStackNode | undefined, node: GridStackNode) => {
+  g.on('dropped', (_: Event, _prev: GridStackNode | undefined, node: GridStackNode) => {
     handlePaletteDrop(node)
   })
 }
