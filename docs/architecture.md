@@ -151,7 +151,8 @@ Vite aliases `jmri-client` to `node_modules/jmri-client/dist/browser/jmri-client
 
 - `commandStations` ref is populated during the WebSocket `connected` event via `resolveCommandStations()`
 - Per-zone power state is tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string)
-- State is managed **optimistically** after `setPower()` — JMRI does not reliably return named-connection power state via the WebSocket API, so we don't re-query after `power:changed` events
+- State is applied optimistically after `setPower()` for a responsive button, then confirmed by the prefixed `power:changed` event (jmri-client 6); the transient UNKNOWN JMRI sends mid-command is ignored
+- Programming-only connections (a PR4, for example) cannot be power zones: on JMRI 5.19.2 switching one throws inside JMRI and closes the socket
 - `applyCommandStationsConfig()` allows re-resolving stations without reconnecting (called by App.vue when config changes while connected)
 
 ### Throttle Ramping

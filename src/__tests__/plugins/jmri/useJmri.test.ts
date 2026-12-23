@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { useJmri, ConnectionState } from '@/plugins/jmri'
+import { useJmri, ConnectionState, nextZonePower } from '@/plugins/jmri'
 import { PowerState, LightState, SensorState } from 'jmri-client'
 
 const MOCK_SETTINGS = {
@@ -232,5 +232,22 @@ describe('useJmri', () => {
       await fetchRosterGroups()
       expect(groupedRoster.value.length).toBe(countAfterFirst)
     })
+  })
+})
+
+describe('nextZonePower', () => {
+  it('accepts a definite state', () => {
+    expect(nextZonePower(PowerState.OFF, PowerState.ON)).toBe(PowerState.ON)
+    expect(nextZonePower(PowerState.ON, PowerState.OFF)).toBe(PowerState.OFF)
+  })
+
+  it('ignores the transient UNKNOWN JMRI sends while a command is in flight', () => {
+    expect(nextZonePower(PowerState.ON, PowerState.UNKNOWN)).toBeNull()
+    expect(nextZonePower(PowerState.OFF, PowerState.UNKNOWN)).toBeNull()
+  })
+
+  it('accepts UNKNOWN when nothing definite was known', () => {
+    expect(nextZonePower(undefined, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
+    expect(nextZonePower(PowerState.UNKNOWN, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
   })
 })

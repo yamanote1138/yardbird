@@ -130,8 +130,9 @@ public/
 5. **Power Zones**
    - `powerZones` in YAML defines per-connection power buttons; three modes: explicit array, `discover: true`, or omit for single button
    - Per-zone state tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string, `""` = default connection)
-   - JMRI does not reliably return named-connection power state via WebSocket prefix queries — zone state is managed **optimistically** after `setPower()` succeeds; no re-query
-   - `power:changed` events carry no prefix info and do not update per-zone state (would clobber optimistic state)
+   - JMRI does not reliably return named-connection power state via WebSocket prefix queries — zone state is applied **optimistically** after `setPower()` for an instant button, then confirmed by the prefixed event below
+   - jmri-client 6 emits `power:changed (state, prefix)`; a prefixed event updates that zone only (`nextZonePower` ignores the transient UNKNOWN JMRI sends while a command is in flight). Verified live on production DCC-EX (2026-12-23)
+   - Do not configure a programming-only connection (e.g. a PR4, prefix `L`) as a zone: on JMRI 5.19.2 a power command to it throws a ClassCastException in JMRI (`DCCppThrottleManager` cannot be cast to `LnPr2ThrottleManager`) and JMRI closes the socket. `discover: true` lists every connection, so pick zones explicitly when one is present
    - Initial zone states are queried on connect; UNKNOWN is acceptable until first toggle
    - Uses official `PowerState` enum from jmri-client (0=UNKNOWN, 2=ON, 4=OFF)
    - Three-state UI per zone: ON (primary/blue), OFF (neutral/grey), UNKNOWN (warning/yellow)

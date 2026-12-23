@@ -104,6 +104,13 @@ async function resolveCommandStations(config: CommandStationsConfig | undefined)
   }
 }
 
+// JMRI reports UNKNOWN while a power command is in flight, then the real state a moment later
+// (seen live on DCC-EX); keep the last definite state until it settles. Returns null to ignore the event.
+export function nextZonePower(current: PowerState | undefined, incoming: PowerState): PowerState | null {
+  if (incoming === PowerState.UNKNOWN && current !== undefined && current !== PowerState.UNKNOWN) return null
+  return incoming
+}
+
 async function refreshAllZonePower(): Promise<void> {
   if (!jmriClient || commandStations.value.length === 0) return
   const newMap = new Map<string, PowerState>()
@@ -337,12 +344,19 @@ export function useJmri() {
       logger.debug('Connection state changed:', state)
     })
 
-    jmriClient.on('power:changed', (state: any) => {
-      logger.info('Power state changed:', state === 2 ? 'ON' : state === 4 ? 'OFF' : 'UNKNOWN')
-      jmriState.value.power = state
-      // Per-zone state is managed optimistically in setPower — the event carries
-      // no prefix info and JMRI doesn't reliably respond to named power queries,
-      // so we don't re-query here to avoid clobbering the optimistic state.
+    jmriClient.on('power:changed', (state: PowerState, prefix?: string) => {
+      logger.info(`Power state changed${prefix !== undefined ? ` [prefix="${prefix}"]` : ''}:`, state === 2 ? 'ON' : state === 4 ? 'OFF' : 'UNKNOWN')
+
+      const isZone = prefix !== undefined && commandStations.value.some(z => z.prefix === prefix)
+      if (isZone) {
+        // setPower applies the state optimistically; this event confirms or corrects it
+        const next = nextZonePower(powerByPrefix.value.get(prefix), state)
+        if (next !== null) powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, next)
+      } else if (prefix === undefined || commandStations.value.length === 0) {
+        jmriState.value.power = state
+      }
+      // A prefixed event for a connection that is not a configured zone is ignored
+      // so it cannot clobber the default zone's state.
     })
 
     jmriClient.on('turnout:changed', (name: string, state: any) => {
@@ -549,9 +563,8 @@ export function useJmri() {
       await jmriClient.setPower(powerState, prefix)
 
       if (commandStations.value.length > 0 && prefix !== undefined) {
-        // JMRI doesn't reliably return named connection power via prefix queries,
-        // so apply the state optimistically — the power:changed event confirming
-        // the command is the source of truth.
+        // Apply the state at once for a responsive button; the prefixed power:changed
+        // event that follows is the source of truth and corrects it if needed.
         powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, powerState)
         // Keep jmriState.power in sync when the default zone is toggled
         if (!prefix) jmriState.value.power = powerState
