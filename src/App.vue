@@ -1,9 +1,9 @@
 <template>
   <!-- Config loading or auto-reconnect in progress -->
-  <div v-if="configLoading || isAutoConnecting" class="min-h-screen bg-neutral-950 text-white flex items-center justify-center">
+  <div v-if="isAutoConnecting" class="min-h-screen bg-neutral-950 text-white flex items-center justify-center">
     <div class="text-center">
       <img src="/favicon.svg" class="w-16 h-16 mx-auto mb-4 opacity-60" alt="YardBird" />
-      <p class="text-neutral-400 text-sm">{{ isAutoConnecting ? 'Reconnecting...' : 'Loading config...' }}</p>
+      <p class="text-neutral-400 text-sm">Reconnecting...</p>
     </div>
   </div>
 
@@ -26,7 +26,7 @@
         <div class="flex-1 min-w-0">
           <h1 class="text-lg md:text-xl font-semibold mb-1">{{ railroadName }}</h1>
           <!-- Power Control with integrated status -->
-          <HeaderButtons @logout="handleExit" />
+          <HeaderButtons @logout="handleExit" @config-changed="onTabsChanged" />
         </div>
       </div>
 
@@ -116,7 +116,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@nuxt/ui/composables/useToast'
 import { useJmri, type JmriConnectionSettings, ConnectionState } from '@/plugins/jmri'
 import { useHomeAssistant } from '@/plugins/homeassistant'
-import { useConfig } from '@/core/useConfig'
+import { useConfig, isMockMode } from '@/core/useConfig'
 import { useEditMode } from '@/composables/useEditMode'
 import { setDebugMode } from '@/utils/logger'
 import { logger } from '@/utils/logger'
@@ -133,7 +133,7 @@ import { useWidgetConfig } from '@/composables/useWidgetConfig'
 const cfg = useConfig()
 const { editMode, toggle: toggleEditMode, exit: exitEditMode } = useEditMode()
 const wc = useWidgetConfig()
-const { initialize, disconnect, fetchRoster, fetchRosterGroups, isConnected, connectionState, railroadName, applyCommandStationsConfig, lastEvent: jmriLastEvent } = useJmri()
+const { initialize, disconnect, fetchRoster, fetchRosterGroups, isConnected, connectionState, railroadName, setHiddenStations, lastEvent: jmriLastEvent } = useJmri()
 const ha = useHomeAssistant()
 const toast = useToast()
 
@@ -207,7 +207,6 @@ function openNewWidgetConfig(widget: WidgetInstance) {
   )
 }
 
-const configLoading = computed(() => cfg.loading.value)
 const tabs = computed(() => cfg.tabs.value)
 
 // Set active tab once config loads — prefer URL hash, fall back to first tab
@@ -243,34 +242,25 @@ watch(railroadName, (newName) => {
   document.title = newName
 }, { immediate: true })
 
-// Re-apply command stations when config changes while connected (e.g. after import)
-watch(
-  () => cfg.jmri.value?.commandStations,
-  async (newConfig) => {
-    if (isConnected.value) {
-      await applyCommandStationsConfig(newConfig)
-    }
-  },
-  { deep: true }
-)
+// Command stations the user hid in Settings
+watch(cfg.hiddenStations, (prefixes) => setHiddenStations(prefixes), { immediate: true })
 
 const handleConnect = async () => {
   const jmri = cfg.jmri.value
-  if (!jmri) {
+  if (!cfg.configured.value) {
     setupRef.value?.setError('No JMRI connection configured.')
     return
   }
 
   try {
-    logger.info('Connecting with config:', cfg.connections.value)
+    logger.info('Connecting to JMRI:', isMockMode() ? 'mock' : `${jmri.host}:${jmri.port}`)
 
     const jmriSettings: JmriConnectionSettings = {
       host: jmri.host,
       port: jmri.port,
       protocol: jmri.secure ? 'wss' : 'ws',
-      mockEnabled: jmri.mock ?? false,
+      mockEnabled: isMockMode(),
       mockDelay: 50,
-      commandStationsConfig: jmri.commandStations,
     }
 
     let connectionTimeout: ReturnType<typeof setTimeout> | null = null
@@ -324,12 +314,12 @@ const handleConnect = async () => {
           logger.error('Failed to fetch roster groups:', error)
         }
 
-        const haCfg = cfg.homeassistant.value
-        if (haCfg?.enabled) {
-          if (haCfg.mock) {
-            logger.info('Home Assistant mock mode enabled')
-            ha.connectMock()
-          } else if (haCfg.url && haCfg.token && haCfg.area) {
+        const haCfg = cfg.homeAssistant.value
+        if (isMockMode()) {
+          logger.info('Home Assistant mock mode enabled')
+          ha.connectMock()
+        } else if (haCfg) {
+          if (haCfg.url && haCfg.token && haCfg.area) {
             const haWsUrl = haCfg.url.replace(/^http/, 'ws').replace(/\/?$/, '/api/websocket')
             logger.info('Connecting to Home Assistant at', haWsUrl)
             ha.connect(haWsUrl, haCfg.token, haCfg.area)
@@ -372,14 +362,11 @@ const handleExit = () => {
 }
 
 // Auto-reconnect on reload if we were previously connected
-watch(configLoading, (loading) => {
-  if (loading || isInitialized.value) return
-  if (cfg.jmri.value && localStorage.getItem('yardbird:connected') === '1') {
-    logger.info('Auto-reconnecting from previous session')
-    isAutoConnecting.value = true
-    handleConnect()
-  }
-}, { immediate: true })
+if (!isInitialized.value && cfg.configured.value && localStorage.getItem('yardbird:connected') === '1') {
+  logger.info('Auto-reconnecting from previous session')
+  isAutoConnecting.value = true
+  handleConnect()
+}
 </script>
 
 <style scoped>

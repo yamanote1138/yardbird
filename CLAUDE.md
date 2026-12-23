@@ -12,7 +12,7 @@ This file contains project conventions, architecture decisions, and development 
 - **Nuxt UI 4** + **Tailwind CSS 4** for responsive UI components
 - **Iconify** (Material Design Icons + Heroicons) for icons
 - **jmri-client 6** for WebSocket-based JMRI communication (JMRI 5.19+; typed API, `watch*` subscriptions, connection prefix support, F0–F84)
-- **js-yaml** for YAML import/export (`useYamlConfig.ts`)
+- **js-yaml** for YAML import/export (`core/configFile.ts`)
 - **gridstack 14** for drag-and-drop / resize dashboard grid (widget canvas; uses `mode: 'float'`, not the removed `float: true`)
 - **vue-draggable-plus** (SortableJS) for tab reordering in edit mode
 - **Node.js 24+** required
@@ -30,15 +30,16 @@ v8.7.1 — gridstack 14 and refreshed docs
 - **No backend server** — browser communicates directly with JMRI via WebSocket
 - **localStorage-first config** — `useConfig` is a pure localStorage manager; YAML is import/export only
 - **Plugin system** — each integration lives in `src/plugins/<name>/` with an `index.ts` composable and `components/` directory
-- **Mock mode** — run without hardware by setting `mock: true` in the JMRI connection config
+- **Mock mode** — run without hardware by opening the app with `?mock` in the address (not saved in the config)
 
 ### Project Structure
 ```
 src/
 ├── core/
-│   ├── types.ts          — StoredConfig, WidgetInstance, plugin configs, command station types
-│   ├── useConfig.ts      — Pure localStorage manager: sanitize on load, needsSetup, applyImport, save()
-│   └── useYamlConfig.ts  — Stateless YAML import/export: sanitize(), importYaml(), exportYaml()
+│   ├── types.ts          — Config (the one shape), WidgetInstance, WIDGET_TYPES, CommandStation
+│   ├── parseConfig.ts    — parseConfig(): validate/repair any input into a Config, with warnings
+│   ├── configFile.ts     — importConfigText / exportConfigText / downloadConfig (YAML, token left out by default)
+│   └── useConfig.ts      — localStorage store: update, saveTabs, updateWidgetConfig, replace, reset, configured
 │
 ├── composables/          — App-level singletons (not plugin-specific)
 │   ├── useDisplayMode.ts — Detects fullscreen / installed-app mode
@@ -101,15 +102,14 @@ public/
    - Single instance shared across all components — prevents multiple WebSocket connections
    - State persists across component mount/unmount cycles
 
-3. **Config Flow (localStorage only)**
-   - `useConfig.ts` is a pure localStorage manager — no YAML dependency at runtime
-   - On load: reads `yardbird:config` from localStorage, runs through `sanitize()` (strips unknown/deprecated fields), sets `needsSetup = true` if empty or invalid
-   - `needsSetup: true` → `ConnectionSetup.vue` is shown; user fills in the form manually or imports a YAML file
-   - YAML (`public/yardbird.yaml`) is a blank template — served for Docker operators to volume-mount a seed config
-   - Docker banner: on mount, `ConnectionSetup` fetches `/yardbird.yaml`; if it has a real host, shows an import prompt
-   - `applyImport(config)` sets config from a parsed `StoredConfig` and clears `needsSetup`
-   - `saveConnections()` also works when `needsSetup` (config is null) — creates a fresh config
-   - `reset()` clears localStorage and sets `needsSetup = true`
+3. **Config Flow (one shape, localStorage)**
+   - There is a single `Config` shape (`core/types.ts`): localStorage, Export, Import and the Docker `yardbird.yaml` all use it, with no translation layer
+   - `parseConfig()` validates anything into a `Config`: repairs what it can (defaults, clamped grids, regenerated duplicate ids), drops what it can't (unknown widget types) and returns `warnings`. It never throws. No `version` field or migration: a shape change means re-import
+   - `useConfig.ts` always has a config (empty when nothing is saved); there is no loading or needsSetup state. `configured` = `jmri.host` is set, or `?mock`
+   - Setup screen (`ConnectionSetup.vue`) is first run only: host, port, Connect, Import link, and a Docker banner (it fetches `/yardbird.yaml`; offered only if it has a real host)
+   - Settings (`SettingsDialog.vue`, cog in the header) is the one place for connection, Home Assistant, debug, which command stations show, and Layout file export/import/reset
+   - Export leaves the Home Assistant token out unless asked; `replace()` (import) keeps the stored token when the file has none for the same HA URL
+   - `public/yardbird.yaml` is a blank template served for Docker operators to volume-mount a seed config
 
 4. **Throttle Acquire**
    - If an address is not in the JMRI roster, a synthetic entry is created automatically on acquire
@@ -128,11 +128,11 @@ public/
    - `ThrottleConfig` disables addresses held by other throttle widgets (looked up via `useWidgetConfig().pending.widgetId`)
 
 5. **Command Stations (power)**
-   - `commandStations` in the config defines per-connection power buttons; three modes: explicit array, `discover: true`, or omit for single button
+   - Not configured: on connect `discoverCommandStations()` calls jmri-client's `listPowerManagers()` and keeps connections whose `powerCapable` is not `false` (it is only ever `false` or unknown, never `true`; a PR4 is `false`). The user can hide stations in Settings (`Config.hiddenStations`); `commandStations` is the visible list, `discoveredStations` is everything found
    - Per-command-station state tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string, `""` = default connection)
    - JMRI does not reliably return named-connection power state via WebSocket prefix queries — command station state is applied **optimistically** after `setPower()` for an instant button, then confirmed by the prefixed event below
    - jmri-client 6 emits `power:changed (state, prefix)`; a prefixed event updates that command station only (`nextCommandStationPower` ignores the transient UNKNOWN JMRI sends while a command is in flight). Verified live on production DCC-EX (2026-12-23)
-   - Do not configure a programming-only connection (e.g. a PR4, prefix `L`) as a command station: on JMRI 5.19.2 a power command to it throws a ClassCastException in JMRI (`DCCppThrottleManager` cannot be cast to `LnPr2ThrottleManager`) and JMRI closes the socket. `discover: true` lists every connection, so pick zones explicitly when one is present
+   - Programming-only connections (e.g. a PR4, prefix `L`) are not command stations: on JMRI 5.19.2 a power command to it throws a ClassCastException in JMRI (`DCCppThrottleManager` cannot be cast to `LnPr2ThrottleManager`) and JMRI closes the socket. discovery filters on `powerCapable` for this reason
    - Initial command station states are queried on connect; UNKNOWN is acceptable until first toggle
    - Uses official `PowerState` enum from jmri-client (0=UNKNOWN, 2=ON, 4=OFF)
    - Three-state UI per command station: ON (primary/blue), OFF (neutral/grey), UNKNOWN (warning/yellow)
@@ -160,16 +160,14 @@ public/
 
 The dashboard editor allows runtime layout customisation without editing YAML.
 
-#### StoredConfig Schema
+#### Config Schema
 ```typescript
-interface StoredConfig {
-  version: 1
+interface Config {
   debug?: boolean
-  connections: {
-    jmri?: JmriPluginConfig
-    homeassistant?: HomeAssistantPluginConfig
-  }
-  tabs: TabConfig[]   // TabConfig now includes widgets: WidgetInstance[]
+  jmri: { host: string; port: number; secure?: boolean }          // host '' until set up
+  homeAssistant?: { url: string; token: string; area: string }   // present means enabled
+  hiddenStations?: string[]                                      // command station prefixes hidden from the header
+  tabs: TabConfig[]   // TabConfig includes widgets: WidgetInstance[]
 }
 
 type WidgetType = 'jmri-power' | 'jmri-throttle' | 'jmri-turnout' | 'jmri-light' | 'jmri-sensor' | 'jmri-clock' | 'jmri-memory' | 'jmri-route' | 'ha-entity'
@@ -195,7 +193,7 @@ Each `WidgetType` entry defines: display name, icon, default/min grid size, Vue 
 - 12-column grid, cell height ~80px
 - Mounts with vanilla Gridstack JS API on a `ref` div
 - `GridStack.setupDragIn('.ybw-palette-item', { helper: 'clone' })` connects palette to canvas
-- Layout `change` event → syncs positions back to `useConfig.save()`
+- Layout `change` event → syncs positions back to `useConfig().saveTabs()`
 - `added` event (palette drop) → opens `WidgetConfigModal` before final save
 - `gridstack.disable()` in run mode, `gridstack.enable()` in edit mode
 
@@ -206,25 +204,23 @@ Each `WidgetType` entry defines: display name, icon, default/min grid size, Vue 
 - Drag to reorder tabs (vue-draggable-plus / SortableJS)
 - × to delete (confirms if tab has widgets)
 
-#### Connection Management
-- `ConnectionSetup.vue` shows when `needsSetup` is true (no valid config) or when the user navigates back
-- First-run: form starts blank; optional Docker banner if `/yardbird.yaml` has a real host
-- "Configure/Edit" per connection → form modal → `saveConnections()` → clears `needsSetup`
-- "Import config" link → file input → `importYaml()` → `applyImport()` with warnings display
-- "Export config" link → `exportYaml()` → Blob download as `yardbird.yaml`
+#### Connection and Settings
+- `ConnectionSetup.vue` shows until the first successful connect (and after Exit): host, port, secure, Connect; optional Docker banner; "Import config" link
+- The cog in the header opens `SettingsDialog.vue`: JMRI, Home Assistant (blank URL turns it off), debug, command station visibility, and Layout file (Export, Import with a preview of what was repaired, Reset). Connection changes need a reload, which the dialog offers
+- Import/export/reset live only in Settings; the tab bar no longer has them
 
 ## Configuration
 
-Config lives entirely in `localStorage` key `yardbird:config` (a `StoredConfig` JSON blob).
+Config lives entirely in `localStorage` key `yardbird:config` (a `Config` JSON blob; see Config Schema above).
 
-**First-run setup:** Enter JMRI host/port manually in the setup screen, or import a YAML file.
+**First-run setup:** Enter JMRI host/port on the setup screen, or import a YAML file.
 
-**Docker operators:** Volume-mount a pre-filled `yardbird.yaml` to `/config/yardbird.yaml`. The entrypoint symlinks it to the web root. The setup screen detects it and offers a one-click import.
+**Docker operators:** Volume-mount a pre-filled `yardbird.yaml` to `/config/yardbird.yaml`. The entrypoint symlinks it to the web root. The setup screen detects it and offers a one-click import. The file is the same shape as an exported config.
 
-**In development:** `public/yardbird.yaml` is a blank template — edit it to test the Docker banner, or just fill in the setup form.
+**In development:** `public/yardbird.yaml` is a blank template — edit it to test the Docker banner, or just fill in the setup form. `?mock` on the address runs against fixtures.
 
 **Config notes:**
-- `commandStations` — array of `{name, prefix}`, or `{discover: true}`, or omit for single button
+- Command stations are not configured; they come from JMRI. Hide any in Settings.
 
 ## Development Conventions
 
@@ -251,7 +247,7 @@ Config lives entirely in `localStorage` key `yardbird:config` (a `StoredConfig` 
 - Widget components: `<Noun>Widget.vue` (plugin-specific) or `<Noun>List.vue` / `<Noun>Card.vue`
 - Dashboard infrastructure: `src/widgets/` (registry, frames, palette, config modals)
 - Shared components (used by multiple plugins): `src/components/`
-- Tab `id` must be unique within the `tabs` array in `StoredConfig` / `yardbird.yaml`
+- Tab `id` must be unique within the `tabs` array in a `Config` / `yardbird.yaml`
 
 ### Testing
 
@@ -261,7 +257,7 @@ Config lives entirely in `localStorage` key `yardbird:config` (a `StoredConfig` 
   - `useEditMode().exit()` — resets edit mode to false
   - `useWidgetConfig().cancel()` — clears pending config state
   - `useJmri().disconnect()` — clears all JMRI state; add a 50ms `setTimeout` flush after to let mock callbacks settle
-  - `useConfig` — use `vi.resetModules()` + `vi.doMock()` + dynamic import per test (module-scope init runs on import)
+  - `useConfig` — the store loads once on import; use `vi.resetModules()` + dynamic import per test, or call `useConfig().reset()` in `beforeEach`/`afterEach` for component tests that use the real store
 - **JMRI mock mode**: set `mockEnabled: true` in settings; mock client auto-connects and serves fixture data
 - **`fetchRoster()` limitation (issue #21)**: mock data format differs from real JMRI; use `fetchRosterGroups()` to populate roster in tests — it calls `getRosterEntriesByGroup()` which works correctly in mock mode
 - **`vi.waitFor()`**: use as `vi.waitFor(fn, opts)` — it is NOT a standalone named export from vitest
@@ -277,7 +273,7 @@ Vue component tests use `@vue/test-utils` with `mount`. Global Nuxt UI stubs are
 **Global stubs** (`src/__tests__/setup.ts`): UButton, UIcon, UInput, UCheckbox, UModal, UCard, UAlert, UToaster — all render minimal HTML that exposes `$attrs`, slots, and testable attributes like `data-icon="..."` and `disabled`.
 
 **Key patterns:**
-- `useConfig` tests: mock with `vi.mock('@/core/useConfig', () => ({ useConfig: () => ({...}) }))` — provide only the fields the component uses
+- `useConfig` tests: mock with `vi.mock('@/core/useConfig', () => ({ useConfig: () => ({...}) }))` — provide only the fields the component uses, and `isMockMode` if the component (or one it mounts) imports it
 - `useJmri` state: mutate `jmriState.value.xxx` directly (module-scope ref) after `connectMockJmri()`
 - `useHomeAssistant` state: call `useHomeAssistant().connectMock()` to seed 5 fixture entities (3 lights, 2 switches); `lights`/`switches` are read-only computed
 - `fetchRosterGroups()` re-throws errors — mock it in components that call it on mount: `vi.mock('@/plugins/jmri', async (importOriginal) => { const mod = await importOriginal(); return { ...mod, useJmri: () => ({ ...mod.useJmri(), fetchRosterGroups: vi.fn().mockResolvedValue(undefined) }) } })`
@@ -345,7 +341,7 @@ npm run type-check   # TypeScript check only
 ```
 
 ### Testing Without Hardware
-Set `mock: true` in the JMRI connection config on the setup screen.
+Open the app with `?mock` on the address.
 
 ## JMRI Integration Notes
 

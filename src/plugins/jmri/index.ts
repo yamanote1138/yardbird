@@ -9,7 +9,7 @@ import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, Lig
 
 import { JmriClient, PowerState, LightState, SensorState, RouteState } from 'jmri-client'
 import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
-import type { CommandStation, CommandStationsConfig } from '@/core/types'
+import type { CommandStation } from '@/core/types'
 
 // Connection state enum
 export enum ConnectionState {
@@ -24,7 +24,6 @@ export interface JmriConnectionSettings {
   protocol: 'ws' | 'wss'
   mockEnabled: boolean
   mockDelay?: number
-  commandStationsConfig?: CommandStationsConfig
 }
 
 // Background-tab brake watchdog. JMRI's idle-kill is 30s; the heartbeat is 15s,
@@ -78,8 +77,15 @@ let hiddenWatchdogId: ReturnType<typeof setTimeout> | null = null
 let preemptiveReleaseInFlight = false
 let preemptiveReleaseLastNames: string[] = []
 
-// Command station state — populated on connect based on commandStationsConfig
-const commandStations = ref<CommandStation[]>([])
+// Every JMRI power manager that could be a command station, found on connect.
+// Connections known not to supply track power (a PR4 programmer) never appear.
+const discoveredStations = ref<CommandStation[]>([])
+// Prefixes the user has hidden in Settings
+const hiddenStationPrefixes = ref<string[]>([])
+// What the header and widgets show
+const commandStations = computed(() =>
+  discoveredStations.value.filter(s => !hiddenStationPrefixes.value.includes(s.prefix))
+)
 const powerByPrefix = ref<Map<string, PowerState>>(new Map())
 
 function emitJmriEvent(ev: JmriEvent) {
@@ -88,18 +94,16 @@ function emitJmriEvent(ev: JmriEvent) {
   lastEvent.value = { kind: ev.kind, names: [...ev.names] }
 }
 
-async function resolveCommandStations(config: CommandStationsConfig | undefined): Promise<CommandStation[]> {
-  if (!config) return []
-  if (Array.isArray(config)) return config
-  if (!config.discover) return []
+// powerCapable is false for connections known not to supply track power and undefined when
+// unknown, never true, so only an explicit false is excluded.
+async function discoverCommandStations(): Promise<CommandStation[]> {
   try {
-    const connections = await jmriClient!.getSystemConnections()
-    return (connections as any[]).map(c => ({
-      name: c.name ?? c.prefix ?? `Connection ${c.prefix}`,
-      prefix: c.prefix ?? ''
-    }))
+    const managers = await jmriClient!.listPowerManagers()
+    return managers
+      .filter(m => m.powerCapable !== false)
+      .map(m => ({ name: m.name || m.prefix, prefix: m.prefix }))
   } catch (error) {
-    logger.warn('Failed to discover system connections for command stations:', error)
+    logger.warn('Failed to discover command stations:', error)
     return []
   }
 }
@@ -112,9 +116,9 @@ export function nextCommandStationPower(current: PowerState | undefined, incomin
 }
 
 async function refreshAllCommandStationPower(): Promise<void> {
-  if (!jmriClient || commandStations.value.length === 0) return
+  if (!jmriClient || discoveredStations.value.length === 0) return
   const newMap = new Map<string, PowerState>()
-  for (const station of commandStations.value) {
+  for (const station of discoveredStations.value) {
     try {
       const state = station.prefix
         ? await jmriClient.getPower(station.prefix)
@@ -221,9 +225,9 @@ export function useJmri() {
 
       // Resolve command stations and fetch each one's power state
       try {
-        commandStations.value = await resolveCommandStations(currentSettings?.commandStationsConfig)
-        if (commandStations.value.length > 0) {
-          logger.info(`Command stations resolved: ${commandStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
+        discoveredStations.value = await discoverCommandStations()
+        if (discoveredStations.value.length > 0) {
+          logger.info(`Command stations found: ${discoveredStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
           await refreshAllCommandStationPower()
         }
       } catch (error) {
@@ -347,12 +351,12 @@ export function useJmri() {
     jmriClient.on('power:changed', (state: PowerState, prefix?: string) => {
       logger.info(`Power state changed${prefix !== undefined ? ` [prefix="${prefix}"]` : ''}:`, state === 2 ? 'ON' : state === 4 ? 'OFF' : 'UNKNOWN')
 
-      const isCommandStation = prefix !== undefined && commandStations.value.some(z => z.prefix === prefix)
+      const isCommandStation = prefix !== undefined && discoveredStations.value.some(z => z.prefix === prefix)
       if (isCommandStation) {
         // setPower applies the state optimistically; this event confirms or corrects it
         const next = nextCommandStationPower(powerByPrefix.value.get(prefix), state)
         if (next !== null) powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, next)
-      } else if (prefix === undefined || commandStations.value.length === 0) {
+      } else if (prefix === undefined || discoveredStations.value.length === 0) {
         jmriState.value.power = state
       }
       // A prefixed event for a connection that is not a configured command station is ignored
@@ -562,7 +566,7 @@ export function useJmri() {
       const powerState = state === 'on' ? PowerState.ON : PowerState.OFF
       await jmriClient.setPower(powerState, prefix)
 
-      if (commandStations.value.length > 0 && prefix !== undefined) {
+      if (discoveredStations.value.length > 0 && prefix !== undefined) {
         // Apply the state at once for a responsive button; the prefixed power:changed
         // event that follows is the source of truth and corrects it if needed.
         powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, powerState)
@@ -1231,12 +1235,9 @@ export function useJmri() {
     }
   }
 
-  async function applyCommandStationsConfig(config: CommandStationsConfig | undefined): Promise<void> {
-    commandStations.value = await resolveCommandStations(config)
-    if (commandStations.value.length > 0) {
-      logger.info(`Command stations updated: ${commandStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
-      if (jmriClient) await refreshAllCommandStationPower()
-    }
+  // Hide or show command stations by prefix; the header and widgets follow at once
+  function setHiddenStations(prefixes: string[]): void {
+    hiddenStationPrefixes.value = [...prefixes]
   }
 
   /**
@@ -1292,7 +1293,7 @@ export function useJmri() {
     jmriState.value.power = 0
     railroadName.value = 'Model Railroad'
     jmriVersion.value = ''
-    commandStations.value = []
+    discoveredStations.value = []
     powerByPrefix.value = new Map()
   }
 
@@ -1304,6 +1305,7 @@ export function useJmri() {
     railroadName,
     jmriVersion,
     commandStations,
+    discoveredStations: computed(() => discoveredStations.value),
     powerByPrefix,
     lastEvent,
 
@@ -1330,7 +1332,7 @@ export function useJmri() {
     // Methods
     initialize,
     disconnect,
-    applyCommandStationsConfig,
+    setHiddenStations,
     setPower,
     setThrottleSpeed,
     setThrottleDirection,

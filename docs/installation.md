@@ -80,7 +80,7 @@ The dev server binds to all interfaces (`host: true` in `vite.config.ts`), so yo
 
 ### Testing without hardware
 
-Tick **Mock mode** in the JMRI connection settings on the setup screen (or set `mock: true` under `plugins.jmri` in a YAML you import). The app simulates JMRI responses — no JMRI server or layout hardware required.
+Open YardBird with `?mock` on the address (for example `http://localhost:5173/?mock`). The app simulates JMRI responses — no JMRI server or layout hardware required.
 
 ## JMRI setup
 
@@ -94,7 +94,7 @@ YardBird runs DC locos through JMRI and DCC-EX. No separate proxy is needed.
 
 1. Add your DCC-EX command station in JMRI: **Preferences → Connections → Add** → DCC-EX, configure IP and port (DCC-EX default: 2560).
 2. Note the prefix letter JMRI assigns (shown in the connection list, typically `D`).
-3. Add that prefix as a command station (setup screen, or `commandStations` in YAML), then pick it in the throttle widget's settings.
+3. Reconnect YardBird: it finds the new connection by itself and adds a power button (Settings → Command stations lists everything found). Then pick it in the throttle widget's settings.
 4. Locos on addresses 30–32 show PWM frequency buttons; Supersonic is set automatically on acquire.
 
 If JMRI loses its DCC-EX connection (e.g. the command station is power-cycled), it will **not** auto-reconnect — restart JMRI to restore it.

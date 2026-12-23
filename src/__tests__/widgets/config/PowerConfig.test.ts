@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mountWithUI, connectMockJmri } from '@/__tests__/test-utils'
 import PowerConfig from '@/widgets/config/PowerConfig.vue'
 import { useJmri } from '@/plugins/jmri'
@@ -30,7 +30,7 @@ describe('PowerConfig', () => {
 
   it('shows command station buttons when command stations are available', async () => {
     await connectMockJmri()
-    useJmri().commandStations.value = [{ name: 'DCC-EX', prefix: 'DCC' }]
+    await vi.waitFor(() => expect(useJmri().commandStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
     const wrapper = mountWithUI(PowerConfig, { props: { config: {} } })
     expect(wrapper.text()).toContain('DCC-EX')
   })

@@ -1,66 +1,102 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mountWithUI } from '@/__tests__/test-utils'
 import ConnectionSetup from '@/components/ConnectionSetup.vue'
+import { useConfig } from '@/core/useConfig'
 
-// Prevent onMounted fetch from hitting network
-global.fetch = vi.fn().mockResolvedValue({ ok: false })
+// The Docker banner fetch must not hit the network
+const noServerFile = () => vi.fn().mockResolvedValue({ ok: false })
 
-vi.mock('@/core/useYamlConfig', () => ({
-  importYaml: vi.fn(() => ({ config: null, warnings: [] })),
-  exportYaml: vi.fn(() => ''),
-}))
-
-const mockConfig = (overrides?: object) => ({
-  jmri: { value: null },
-  homeassistant: { value: null },
-  config: { value: null },
-  connections: { value: {} },
-  tabs: { value: [] },
-  loading: { value: false },
-  needsSetup: { value: true },
-  save: vi.fn(),
-  saveTabs: vi.fn(),
-  saveConnections: vi.fn(),
-  applyImport: vi.fn(),
-  reset: vi.fn(),
-  ...overrides,
-})
-
-vi.mock('@/core/useConfig', () => ({
-  useConfig: vi.fn(),
-}))
+const board = (wrapper: ReturnType<typeof mountWithUI>) =>
+  wrapper.findAll('button').find(b => b.text().includes('All Aboard'))!
 
 describe('ConnectionSetup', () => {
-  beforeEach(async () => {
-    const { useConfig } = await import('@/core/useConfig')
-    vi.mocked(useConfig).mockReturnValue(mockConfig() as ReturnType<typeof useConfig>)
+  beforeEach(() => {
+    useConfig().reset()
+    window.history.replaceState({}, '', '/')
+    global.fetch = noServerFile()
+  })
+
+  afterEach(() => {
+    useConfig().reset()
   })
 
   it('renders the YardBird heading', () => {
-    const wrapper = mountWithUI(ConnectionSetup)
-    expect(wrapper.text()).toContain('YardBird')
+    expect(mountWithUI(ConnectionSetup).text()).toContain('YardBird')
   })
 
-  it('shows Not configured when JMRI has no host', () => {
+  it('disables All Aboard until a host is entered', async () => {
     const wrapper = mountWithUI(ConnectionSetup)
-    expect(wrapper.text()).toContain('Not configured')
+    expect(board(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-testid="setup-host"]').setValue('raspi-jmri.local')
+    expect(board(wrapper).attributes('disabled')).toBeUndefined()
   })
 
-  it('disables the All Aboard button when JMRI is not configured', () => {
+  it('starts with the saved host and port', () => {
+    useConfig().update({ jmri: { host: 'raspi-jmri.local', port: 12081 } })
     const wrapper = mountWithUI(ConnectionSetup)
-    const boardBtn = wrapper.findAll('button').find(b => b.text().includes('All Aboard'))
-    expect(boardBtn?.attributes('disabled')).toBeDefined()
+    expect((wrapper.find('[data-testid="setup-host"]').element as HTMLInputElement).value).toBe('raspi-jmri.local')
+    expect((wrapper.find('[data-testid="setup-port"]').element as HTMLInputElement).value).toBe('12081')
   })
 
-  it('shows JMRI host when configured', async () => {
-    const { useConfig } = await import('@/core/useConfig')
-    vi.mocked(useConfig).mockReturnValue(
-      mockConfig({
-        jmri: { value: { host: 'raspi-jmri.local', port: 12080, mock: false, secure: false } },
-        needsSetup: { value: false },
-      }) as ReturnType<typeof useConfig>
-    )
+  it('saves the form and emits connect on All Aboard', async () => {
     const wrapper = mountWithUI(ConnectionSetup)
-    expect(wrapper.text()).toContain('raspi-jmri.local')
+    await wrapper.find('[data-testid="setup-host"]').setValue('  layout.local ')
+    await wrapper.find('[data-testid="setup-port"]').setValue('9000')
+    await board(wrapper).trigger('click')
+    expect(useConfig().jmri.value).toEqual({ host: 'layout.local', port: 9000 })
+    expect(wrapper.emitted('connect')).toHaveLength(1)
+  })
+
+  it('falls back to the default port for a bad port', async () => {
+    const wrapper = mountWithUI(ConnectionSetup)
+    await wrapper.find('[data-testid="setup-host"]').setValue('layout.local')
+    await wrapper.find('[data-testid="setup-port"]').setValue('0')
+    await board(wrapper).trigger('click')
+    expect(useConfig().jmri.value.port).toBe(12080)
+  })
+
+  it('shows mock mode and needs no host with ?mock', () => {
+    window.history.replaceState({}, '', '/?mock')
+    const wrapper = mountWithUI(ConnectionSetup)
+    expect(wrapper.text()).toContain('Mock mode')
+    expect(wrapper.find('[data-testid="setup-host"]').exists()).toBe(false)
+    expect(board(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('offers a server config only when it has a real host', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => 'jmri:\n  host: docker-jmri.local\n  port: 12080\n' })
+    const wrapper = mountWithUI(ConnectionSetup)
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Server config found'))
+    expect(wrapper.text()).toContain('docker-jmri.local')
+  })
+
+  it('does not offer the blank template', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => "jmri:\n  host: ''\n  port: 12080\n" })
+    const wrapper = mountWithUI(ConnectionSetup)
+    await new Promise(r => setTimeout(r, 20))
+    expect(wrapper.text()).not.toContain('Server config found')
+  })
+
+  it('does not look for a server config once configured', async () => {
+    useConfig().update({ jmri: { host: 'raspi-jmri.local', port: 12080 } })
+    mountWithUI(ConnectionSetup)
+    await new Promise(r => setTimeout(r, 20))
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('imports a server config into the store and the form', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => 'jmri:\n  host: docker-jmri.local\n  port: 12082\n' })
+    const wrapper = mountWithUI(ConnectionSetup)
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Server config found'))
+    await wrapper.findAll('button').find(b => b.text() === 'Import')!.trigger('click')
+    expect(useConfig().jmri.value).toEqual({ host: 'docker-jmri.local', port: 12082 })
+    expect((wrapper.find('[data-testid="setup-host"]').element as HTMLInputElement).value).toBe('docker-jmri.local')
+  })
+
+  it('shows the error passed in by the parent', async () => {
+    const wrapper = mountWithUI(ConnectionSetup)
+    ;(wrapper.vm as unknown as { setError: (m: string) => void }).setError('Connection timeout')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Connection timeout')
   })
 })

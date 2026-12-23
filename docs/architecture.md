@@ -30,8 +30,9 @@ YardBird is a pure frontend SPA. The browser communicates directly with JMRI and
 src/
 ├── core/
 │   ├── types.ts            — All shared TypeScript interfaces and types
-│   ├── useConfig.ts        — localStorage manager: sanitize on load, needsSetup, save, updateWidgetConfig
-│   └── useYamlConfig.ts    — Stateless YAML import/export (plugins: shape ↔ StoredConfig)
+│   ├── parseConfig.ts      — Validates any input into a Config, repairing or dropping what is unusable (with warnings)
+│   ├── configFile.ts       — YAML import/export of the same Config shape; the token is left out of exports by default
+│   └── useConfig.ts        — localStorage store: update, saveTabs, updateWidgetConfig, replace, reset
 │
 ├── composables/            — App-level singletons
 │   ├── useDisplayMode.ts   — Detects fullscreen / installed-app mode
@@ -99,27 +100,25 @@ public/
 
 All plugin composables (`useJmri`, `useHomeAssistant`) hold reactive state at **module scope**. Every call to `useJmri()` returns the same refs — one WebSocket connection, one roster, one throttle map. State persists across component mount/unmount cycles.
 
-### Config Flow: localStorage only
+### Config Flow: one shape, localStorage
 
-`useConfig` is a pure localStorage manager. On load it reads `yardbird:config`, runs it through `sanitize()` (dropping unknown or old fields), and sets `needsSetup` if nothing valid is there. `needsSetup` shows the setup screen, where the user fills in connections by hand or imports YAML. `reset()` clears localStorage and goes back to the setup screen.
-
-YAML is import/export only (`useYamlConfig.ts`). On mount, the setup screen fetches `/yardbird.yaml`; if it has a real host (Docker mounted one), it offers a one-click import.
-
-The `StoredConfig` schema (what lives in localStorage and in exported files):
+There is a single `Config` shape. It is what localStorage holds under `yardbird:config`, what Export writes, and what Import and a Docker-mounted `yardbird.yaml` read, so there is no translation layer:
 
 ```typescript
-interface StoredConfig {
-  version: 1
+interface Config {
   debug?: boolean
-  connections: {
-    jmri?: JmriPluginConfig
-    homeassistant?: HomeAssistantPluginConfig
-  }
-  tabs: TabConfig[]   // each tab contains widgets: WidgetInstance[]
+  jmri: { host: string; port: number; secure?: boolean }   // host '' until set up
+  homeAssistant?: { url: string; token: string; area: string }   // present means enabled
+  hiddenStations?: string[]      // command station prefixes hidden from the header
+  tabs: TabConfig[]              // each tab contains widgets: WidgetInstance[]
 }
 ```
 
-`yardbird.yaml` uses the same data with a `plugins:` key in place of `connections:` and no `version`.
+`parseConfig()` turns anything (localStorage JSON, a parsed file) into a valid `Config`. It repairs what it can (defaults, clamped grid positions, regenerated duplicate ids) and drops what it cannot (unknown widget types), returning `warnings` that the import preview shows. It never throws, and there is no version field or migration: a shape change means re-importing or re-entering the config.
+
+`useConfig` is the store. The config always exists (empty when nothing is saved), so there is no loading or needs-setup state: the app is "configured" when `jmri.host` is set, or when mock mode is on. Mock mode is the `?mock` URL parameter and is not part of the config. `replace()` (import) keeps the stored Home Assistant token when the incoming file has none for the same URL.
+
+Settings (`SettingsDialog.vue`, the cog in the header) is the one place to edit the connection, Home Assistant, which command stations show, and to import, export or reset the layout file. The setup screen is only first run: host, port, Connect, and an Import link. On mount it fetches `/yardbird.yaml`; if that has a real host (Docker mounted one), it offers a one-click import.
 
 ### Widget Registry
 
@@ -149,11 +148,11 @@ Vite aliases `jmri-client` to `node_modules/jmri-client/dist/browser/jmri-client
 
 ### Power / Command Stations
 
-- `commandStations` ref is populated during the WebSocket `connected` event via `resolveCommandStations()`
+- On connect, `discoverCommandStations()` calls `listPowerManagers()` (jmri-client 6) and keeps every connection whose `powerCapable` is not `false`; this is `discoveredStations`. `powerCapable` is only ever `false` (known not to supply power, e.g. a PR4) or unknown, never `true`
+- `commandStations` is the visible list: `discoveredStations` minus the prefixes the user hid (`setHiddenStations()`, fed from `Config.hiddenStations`). Nothing about command stations is in the config except that hide list
 - Per-command-station power state is tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string)
 - State is applied optimistically after `setPower()` for a responsive button, then confirmed by the prefixed `power:changed` event (jmri-client 6); the transient UNKNOWN JMRI sends mid-command is ignored
-- Programming-only connections (a PR4, for example) cannot be command stations: on JMRI 5.19.2 switching one throws inside JMRI and closes the socket
-- `applyCommandStationsConfig()` allows re-resolving stations without reconnecting (called by App.vue when config changes while connected)
+- Programming-only connections (a PR4, for example) cannot be command stations: on JMRI 5.19.2 switching one throws inside JMRI and closes the socket, which is why discovery filters on `powerCapable`
 
 ### Throttle Ramping
 

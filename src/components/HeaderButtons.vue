@@ -47,6 +47,15 @@
     <UButton
       color="neutral"
       variant="outline"
+      @click="showSettings = true"
+      title="Settings"
+    >
+      <UIcon name="i-heroicons-cog-6-tooth" class="w-5 h-5" />
+    </UButton>
+
+    <UButton
+      color="neutral"
+      variant="outline"
       @click="showInfoModal = true"
       title="About"
     >
@@ -77,6 +86,9 @@
     </div>
   </div>
 
+  <!-- Settings -->
+  <SettingsDialog v-model:open="showSettings" @changed="emit('configChanged')" />
+
   <!-- About modal -->
   <UModal v-model:open="showInfoModal" title="About" :ui="{ content: 'max-w-sm' }">
     <template #body>
@@ -99,7 +111,7 @@
           <div class="flex justify-between gap-4">
             <dt class="text-neutral-500">JMRI host</dt>
             <dd class="text-neutral-200 font-mono">
-              {{ jmriConfig.mock ? 'mock' : `${jmriConfig.host}:${jmriConfig.port}` }}
+              {{ isMockMode() ? 'mock' : `${jmriConfig.host}:${jmriConfig.port}` }}
             </dd>
           </div>
         </template>
@@ -139,7 +151,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useJmri, ConnectionState } from '@/plugins/jmri'
-import { useConfig } from '@/core/useConfig'
+import { useConfig, isMockMode } from '@/core/useConfig'
+import SettingsDialog from '@/components/SettingsDialog.vue'
 import { useEditMode } from '@/composables/useEditMode'
 import { useDisplayMode } from '@/composables/useDisplayMode'
 import { PowerState } from 'jmri-client'
@@ -148,6 +161,7 @@ import { version as appVersion } from '../../package.json'
 
 const emit = defineEmits<{
   logout: []
+  configChanged: []
 }>()
 
 const {
@@ -159,7 +173,7 @@ const {
 
 const cfg = useConfig()
 const jmriConfig = computed(() => cfg.jmri.value)
-const haConfig = computed(() => cfg.homeassistant.value)
+const haConfig = computed(() => cfg.homeAssistant.value)
 
 const { editMode, toggle: toggleEditMode } = useEditMode()
 const { isStandalone } = useDisplayMode()
@@ -172,6 +186,7 @@ const isBusy = ref(false)
 const isStopping = ref(false)
 const showExitWarning = ref(false)
 const showInfoModal = ref(false)
+const showSettings = ref(false)
 
 // ── Connection status ─────────────────────────────────────────────────────────
 

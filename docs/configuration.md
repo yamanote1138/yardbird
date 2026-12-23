@@ -2,67 +2,85 @@
 
 ## How config works
 
-Everything YardBird uses lives in the browser's localStorage under `yardbird:config` (a `StoredConfig` JSON blob): connection settings, tabs, widgets, and their positions. You change it through the app.
+Everything YardBird uses lives in the browser's localStorage under `yardbird:config`: the JMRI connection, Home Assistant, which command stations are hidden, and your tabs, widgets and their positions. You change it in the app.
 
-YAML is only an import/export format:
+There is one config shape. The same data is what localStorage holds, what **Export** writes and what **Import** and a Docker-mounted `yardbird.yaml` read, so a file from any of them loads into any other.
 
-| What | Format | Used for |
-|---|---|---|
-| `yardbird.yaml` | `plugins:` shape (below) | First-run import — by hand from the setup screen, or offered automatically when Docker mounts one |
-| Tab bar **Export** | `StoredConfig` shape | Backing up or moving your full dashboard between browsers |
+| What | Used for |
+|---|---|
+| **Settings → Layout file → Export / Import** | Backing up your dashboard or moving it to another browser |
+| `yardbird.yaml` (Docker) | Pre-fills a browser that has no setup yet; the setup screen offers to import it |
+| Setup screen **Import config** | The same import, before you have connected |
 
-Once a browser is set up, editing `yardbird.yaml` doesn't change it. Reset (or import) to start over.
+Once a browser is set up, editing `yardbird.yaml` doesn't change it. Import the file (or Reset) to start over. Imports are checked first: anything unusable (an unknown widget type, a broken grid position, a duplicate id) is repaired or dropped, and the import preview lists what was changed.
 
 The list of recently used locos is kept separately under `yardbird:recentLocos` and isn't exported.
+
+### Settings
+
+The cog in the header opens **Settings**:
+
+- **JMRI** — host, port, secure (WSS)
+- **Home Assistant** — URL, token, area (leave the URL blank to turn it off)
+- **Debug logging**
+- **Command stations** — every JMRI connection that supplies track power, with a checkbox to show or hide its power button
+- **Layout file** — export, import and reset
+
+Connection changes apply after a reload; Settings offers a Reload button.
+
+### Command stations
+
+Command stations are not configured: YardBird asks JMRI for its power managers when it connects and gives each one a power button. Connections JMRI is known not to give power control (a PR4 programmer, for example) are left out. Hide any you don't want in Settings.
+
+### Mock mode
+
+Add `?mock` to the address (`http://localhost:5173/?mock`) to run against built-in fixtures with no JMRI or Home Assistant. It isn't saved in the config.
 
 ---
 
 ## yardbird.yaml
 
-Copy `yardbird.example.yaml` and edit it. Full schema:
+The file is the stored config. Copy `yardbird.example.yaml` and edit it:
 
 ```yaml
-# Enable verbose logging in the browser console
+# Verbose logging in the browser console
 debug: false
 
-plugins:
+jmri:
+  host: jmri.local            # JMRI server hostname or IP
+  port: 12080                 # JSON WebSocket port (default: 12080)
+  secure: false               # true → wss:// (TLS / reverse proxy)
 
-  jmri:
-    host: jmri.local          # JMRI server hostname or IP
-    port: 12080               # JSON WebSocket port (default: 12080)
-    secure: false             # true → wss:// (for TLS / reverse-proxy setups)
-    mock: false               # true → simulated data, no hardware required
+# Optional: leave this section out to turn Home Assistant off
+homeAssistant:
+  url: http://homeassistant.local:8123
+  token: ''                   # Long-Lived Access Token (HA Profile → Security)
+  area: train_room            # HA area_id: only entities in this area appear
 
-    # Command station power buttons in the header toolbar.
-    # Option A — explicit stations:
-    commandStations:
-      - name: DCC             # Button label
-        prefix: "L"           # JMRI system-connection prefix
-      - name: Trams
-        prefix: D
-    # Option B — auto-discover from JMRI:
-    # commandStations:
-    #   discover: true
-    # Option C — single combined button: omit commandStations entirely
+# Command station prefixes to hide from the header (see Settings)
+hiddenStations: []
 
-  homeassistant:              # Optional — remove to disable
-    enabled: true
-    url: http://homeassistant.local:8123
-    token: ''                 # Long-Lived Access Token (HA Profile → Security)
-    area: train_room          # HA area_id — only entities in this area appear
-
-# Tabs are managed through the visual editor.
-# Leave empty for a fresh start.
+# Tabs are managed in the visual editor. Leave empty for a fresh start.
 tabs: []
 ```
 
-### Connection prefix
+An exported file also holds your tabs and widgets:
 
-The `prefix` field in `commandStations` must match the system-connection prefix JMRI uses internally. To find it:
+```yaml
+tabs:
+  - id: trams-1234567890
+    name: Trams
+    icon: i-mdi-tram
+    widgets:
+      - id: f5338dd8-...
+        type: jmri-throttle
+        grid: { x: 0, y: 1, w: 4, h: 5 }
+        config:
+          address: 30
+          commandStation: D
+```
 
-1. Enable `debug: true` in `yardbird.yaml` and connect
-2. Open the browser console — prefix letters appear in the connection logs
-3. Or check JMRI **Preferences → Connections** — the letter is shown next to each connection
+The Home Assistant token is left out of exports unless you tick **Include the Home Assistant token** in Settings. Importing a file with no token keeps the token already saved for the same Home Assistant URL.
 
 ---
 
@@ -114,11 +132,11 @@ In edit mode, the tab bar shows management controls:
 
 ### Export, import, and reset
 
-In edit mode, the tab bar right side shows:
+These live in **Settings → Layout file** (the cog in the header), not in the tab bar:
 
-- **↓ Export** — downloads your full config as `yardbird-config-YYYYMMDD-HHMMSS.yaml`
-- **↑ Import** — load a previously exported YAML file (shows a preview before applying)
-- **↺ Reset** — clears localStorage and reloads from `yardbird.yaml`
+- **Export** — downloads `yardbird.yaml`
+- **Import…** — pick a file; a preview shows the tab and widget counts and anything that was repaired, and nothing changes until you confirm
+- **Reset** — clears the connection, tabs and widgets (asks first)
 
 ---
 
@@ -142,64 +160,21 @@ See [architecture.md](architecture.md) — Widget Registry section.
 
 ---
 
-## Exported config format (StoredConfig)
-
-Exported files use `StoredConfig` format — different from `yardbird.yaml`:
-
-```yaml
-version: 1
-debug: false
-connections:
-  jmri:
-    host: jmri.local
-    port: 12080
-    secure: false
-    mock: false
-    commandStations:
-      - name: DCC
-        prefix: L
-      - name: Trams
-        prefix: D
-  homeassistant:
-    enabled: true
-    url: http://homeassistant.local:8123
-    token: eyJ...
-    area: train_room
-tabs:
-  - id: trams-1234567890
-    name: Trams
-    icon: i-mdi-tram
-    widgets:
-      - id: f5338dd8-...
-        type: jmri-throttle
-        grid:
-          x: 0
-          y: 1
-          w: 4
-          h: 5
-        config:
-          address: 30
-          commandStation: D
-```
-
-Import a `StoredConfig` file via the editor's Import button. The file is validated before it is applied.
-
----
-
 ## Troubleshooting
 
 **Cannot connect to JMRI**
 - Verify JSON WebSocket is enabled: JMRI → Preferences → Web Server → JSON WebSocket
-- Confirm `host` and `port` match your JMRI server
+- Confirm the host and port in Settings (or on the setup screen) match your JMRI server
 - Browser and JMRI must be on the same network
 
-**Command station power shows UNKNOWN after connect**
-- JMRI does not reliably return named-connection power state via WebSocket
-- Toggle the button once — state will be correct from that point on
+**A command station is missing, or one shows that shouldn't**
+- Stations come from JMRI when you connect. Open Settings → Command stations to see everything found and to hide any you don't want
+- A programmer-only connection (a PR4) never appears: JMRI can't switch power on it, and asking it to makes JMRI close the connection
+- If a station you expect isn't listed, reconnect (Exit, then connect again) so YardBird asks JMRI again
 
-**Command station picker not showing in throttle config**
-- If you imported a config while already connected, the command stations update automatically
-- If not, exit and reconnect — the new config is picked up on connect
+**Command station power shows UNKNOWN after connect**
+- Some connections don't report power until they are first switched, or JMRI has lost its link to the hardware
+- Toggle the button once; the state follows JMRI's updates from then on
 
 **DCC-EX / Trams command station stays UNKNOWN**
 - JMRI has lost its DCC-EX connection (common after power-cycling the command station)
@@ -208,4 +183,4 @@ Import a `StoredConfig` file via the editor's Import button. The file is validat
 **Config changes not appearing**
 - `yardbird.yaml` is only offered for import on a browser with no saved setup
 - Changes to the active config are made in the app or by importing
-- To start over: reset (editor → ↺) or clear `yardbird:config` from DevTools → Application → Local Storage, then reload
+- To start over: Settings → Layout file → Reset, or clear `yardbird:config` from DevTools → Application → Local Storage, then reload

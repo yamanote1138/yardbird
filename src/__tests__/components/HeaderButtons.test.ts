@@ -8,10 +8,16 @@ import { PowerState } from 'jmri-client'
 
 // useConfig reads localStorage on import — provide minimal stub
 vi.mock('@/core/useConfig', () => ({
+  isMockMode: () => false,
   useConfig: () => ({
-    jmri: { value: { host: 'localhost', port: 12080, mock: true } },
-    homeassistant: { value: null },
-    loading: { value: false },
+    jmri: { value: { host: 'localhost', port: 12080 } },
+    homeAssistant: { value: undefined },
+    config: { value: { jmri: { host: 'localhost', port: 12080 }, tabs: [] } },
+    hiddenStations: { value: [] },
+    debug: { value: false },
+    update: vi.fn(),
+    replace: vi.fn(),
+    reset: vi.fn(),
   }),
 }))
 

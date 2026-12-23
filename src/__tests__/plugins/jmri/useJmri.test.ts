@@ -251,3 +251,36 @@ describe('nextCommandStationPower', () => {
     expect(nextCommandStationPower(PowerState.UNKNOWN, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
   })
 })
+
+describe('command stations', () => {
+  afterEach(async () => {
+    useJmri().setHiddenStations([])
+    useJmri().disconnect()
+    await new Promise(resolve => setTimeout(resolve, 50))
+  })
+
+  it('discovers the power managers JMRI reports on connect', async () => {
+    const { discoveredStations, commandStations, powerByPrefix } = await connectMock()
+    await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
+    expect(discoveredStations.value).toEqual([{ name: 'DCC-EX', prefix: 'D' }])
+    expect(commandStations.value).toEqual(discoveredStations.value)
+    await vi.waitFor(() => expect(powerByPrefix.value.get('D')).toBe(PowerState.OFF), { timeout: 3000 })
+  })
+
+  it('hides a station by prefix without forgetting it', async () => {
+    const { discoveredStations, commandStations, setHiddenStations } = await connectMock()
+    await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
+    setHiddenStations(['D'])
+    expect(commandStations.value).toEqual([])
+    expect(discoveredStations.value).toHaveLength(1)
+    setHiddenStations([])
+    expect(commandStations.value).toHaveLength(1)
+  })
+
+  it('clears discovered stations on disconnect', async () => {
+    const { discoveredStations, disconnect } = await connectMock()
+    await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
+    disconnect()
+    expect(discoveredStations.value).toEqual([])
+  })
+})

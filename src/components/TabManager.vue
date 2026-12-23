@@ -74,28 +74,6 @@
       <span class="text-xs text-amber-400 font-medium px-1.5 py-0.5 rounded bg-amber-400/10 border border-amber-400/20 me-1">
         Editing
       </span>
-      <button
-        class="p-1.5 rounded text-white/40 hover:text-white/70 hover:bg-white/5 transition-colors"
-        title="Export config"
-        @click="exportConfig"
-      >
-        <UIcon name="i-heroicons-arrow-down-tray" class="w-4 h-4" />
-      </button>
-      <button
-        class="p-1.5 rounded text-white/40 hover:text-white/70 hover:bg-white/5 transition-colors"
-        title="Import config"
-        @click="fileInput?.click()"
-      >
-        <UIcon name="i-heroicons-arrow-up-tray" class="w-4 h-4" />
-      </button>
-      <button
-        class="p-1.5 rounded text-white/40 hover:text-red-400 hover:bg-red-400/5 transition-colors"
-        title="Reset to defaults"
-        @click="showResetConfirm = true"
-      >
-        <UIcon name="i-heroicons-arrow-path" class="w-4 h-4" />
-      </button>
-      <input ref="fileInput" type="file" accept=".yaml,.yml" class="hidden" @change="handleFileSelect" />
     </div>
   </div>
 
@@ -136,56 +114,6 @@
     </template>
   </UModal>
 
-  <!-- Import Preview Modal -->
-  <UModal v-model:open="showImportModal" title="Import Config" :ui="{ content: 'max-w-sm' }">
-    <template #body>
-      <div v-if="importError" class="text-red-400 text-sm">{{ importError }}</div>
-      <div v-else-if="importPreview" class="space-y-2 text-sm">
-        <p class="text-neutral-300">The following config will replace your current layout:</p>
-        <dl class="space-y-1 mt-2">
-          <div class="flex justify-between gap-4">
-            <dt class="text-neutral-500">Tabs</dt>
-            <dd class="text-neutral-200">{{ importPreview.tabs.length }}</dd>
-          </div>
-          <div class="flex justify-between gap-4">
-            <dt class="text-neutral-500">Widgets</dt>
-            <dd class="text-neutral-200">{{ importPreview.tabs.reduce((n, t) => n + t.widgets.length, 0) }}</dd>
-          </div>
-          <div class="flex justify-between gap-4">
-            <dt class="text-neutral-500">JMRI</dt>
-            <dd class="text-neutral-200">{{ importPreview.connections.jmri ? `${importPreview.connections.jmri.host}:${importPreview.connections.jmri.port}` : '—' }}</dd>
-          </div>
-          <div class="flex justify-between gap-4">
-            <dt class="text-neutral-500">Home Assistant</dt>
-            <dd class="text-neutral-200">{{ importPreview.connections.homeassistant?.url ?? '—' }}</dd>
-          </div>
-        </dl>
-        <p class="text-amber-400 text-xs mt-3">This will overwrite your current config. This cannot be undone.</p>
-      </div>
-    </template>
-    <template #footer>
-      <div class="flex justify-end gap-2">
-        <UButton color="neutral" variant="ghost" @click="showImportModal = false">Cancel</UButton>
-        <UButton v-if="!importError" color="primary" @click="commitImport">Import</UButton>
-      </div>
-    </template>
-  </UModal>
-
-  <!-- Reset Confirm Modal -->
-  <UModal v-model:open="showResetConfirm" title="Reset to Defaults" :ui="{ content: 'max-w-sm' }">
-    <template #body>
-      <p class="text-neutral-300 text-sm">
-        This will clear your saved layout and reload from the default config. All tabs and widgets will be lost.
-      </p>
-    </template>
-    <template #footer>
-      <div class="flex justify-end gap-2">
-        <UButton color="neutral" variant="ghost" @click="showResetConfirm = false">Cancel</UButton>
-        <UButton color="error" @click="resetConfig">Reset</UButton>
-      </div>
-    </template>
-  </UModal>
-
   <!-- Delete Confirm Modal -->
   <UModal v-model:open="showDeleteModal" title="Delete Tab" :ui="{ content: 'max-w-sm' }">
     <template #body>
@@ -208,9 +136,8 @@
 <script setup lang="ts">
 import { ref, watch, nextTick } from 'vue'
 import { VueDraggable } from 'vue-draggable-plus'
-import { load, dump } from 'js-yaml'
 import { useConfig } from '@/core/useConfig'
-import type { TabConfig, StoredConfig } from '@/core/types'
+import type { TabConfig } from '@/core/types'
 
 const ICON_OPTIONS = [
   { icon: 'i-mdi-train',           label: 'Train' },
@@ -300,87 +227,6 @@ function commitTabModal() {
   editingTab.value = null
   tabModalName.value = ''
   tabModalIcon.value = 'i-mdi-view-grid'
-}
-
-// ── Export ────────────────────────────────────────────────────────────────────
-
-function exportConfig() {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  const filename = `yardbird-config-${stamp}.yaml`
-  const text = dump(cfg.config.value, { indent: 2, lineWidth: 120 })
-  const blob = new Blob([text], { type: 'text/yaml' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-// ── Import ────────────────────────────────────────────────────────────────────
-
-const fileInput = ref<HTMLInputElement | null>(null)
-const showImportModal = ref(false)
-const importPreview = ref<StoredConfig | null>(null)
-const importError = ref<string | null>(null)
-
-function validateConfig(obj: unknown): obj is StoredConfig {
-  if (!obj || typeof obj !== 'object') return false
-  const c = obj as Record<string, unknown>
-  if (c.version !== 1) return false
-  if (!c.connections || typeof c.connections !== 'object') return false
-  if (!Array.isArray(c.tabs)) return false
-  for (const tab of c.tabs as unknown[]) {
-    if (!tab || typeof tab !== 'object') return false
-    const t = tab as Record<string, unknown>
-    if (typeof t.id !== 'string' || typeof t.name !== 'string' || typeof t.icon !== 'string') return false
-    if (!Array.isArray(t.widgets)) return false
-  }
-  return true
-}
-
-function handleFileSelect(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = (e) => {
-    try {
-      const parsed = load(e.target?.result as string)
-      if (!validateConfig(parsed)) {
-        importError.value = 'Invalid config file — missing required fields or wrong version.'
-        importPreview.value = null
-      } else {
-        importPreview.value = parsed
-        importError.value = null
-      }
-    } catch {
-      importError.value = 'Failed to parse YAML — check the file for syntax errors.'
-      importPreview.value = null
-    }
-    showImportModal.value = true
-    if (fileInput.value) fileInput.value.value = ''
-  }
-  reader.readAsText(file)
-}
-
-function commitImport() {
-  if (!importPreview.value) return
-  cfg.save(importPreview.value)
-  showImportModal.value = false
-  importPreview.value = null
-  emit('tabsChanged')
-}
-
-// ── Reset ─────────────────────────────────────────────────────────────────────
-
-const showResetConfirm = ref(false)
-
-function resetConfig() {
-  cfg.reset()
-  showResetConfirm.value = false
-  emit('tabsChanged')
 }
 
 // ── Delete ────────────────────────────────────────────────────────────────────

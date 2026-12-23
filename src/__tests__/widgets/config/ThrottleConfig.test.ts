@@ -79,7 +79,7 @@ describe('ThrottleConfig', () => {
 
   it('shows command station buttons when available', async () => {
     await connectMockJmri()
-    useJmri().commandStations.value = [{ name: 'DCC-EX', prefix: 'DCC' }]
+    await vi.waitFor(() => expect(useJmri().commandStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
     const wrapper = mountWithUI(ThrottleConfig, { props: { config: {} } })
     expect(wrapper.text()).toContain('DCC-EX')
   })

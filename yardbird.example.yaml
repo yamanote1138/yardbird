@@ -7,55 +7,37 @@
 # This file is an import source, not live config. On a browser with no saved
 # setup, YardBird offers to import it from the setup screen (Docker), or you can
 # import it by hand. After that, everything is saved in the browser's
-# localStorage and edited in the app.
+# localStorage and edited in the app (cog icon → Settings).
+#
+# It is the same shape the app exports, so an exported file works here too.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Enable verbose logging in the browser console (useful for troubleshooting)
 debug: false
 
-plugins:
+# ── JMRI ──────────────────────────────────────────────────────────────────────
+# Required. YardBird connects directly to the JMRI JSON WebSocket server.
+# Enable it in JMRI: Preferences → Web Server → JSON WebSocket.
+#
+# Command stations (the power buttons) are found from JMRI when you connect;
+# there is nothing to list here. Hide any you don't want in Settings.
+jmri:
+  host: jmri.local            # JMRI server hostname or IP
+  port: 12080                 # JSON WebSocket port (JMRI default: 12080)
+  secure: false               # true → wss:// (for TLS / reverse-proxy setups)
 
-  # ── JMRI ────────────────────────────────────────────────────────────────────
-  # Required. YardBird connects directly to the JMRI JSON WebSocket server.
-  # Enable it in JMRI: Preferences → Web Server → JSON WebSocket.
-  jmri:
-    host: jmri.local          # JMRI server hostname or IP
-    port: 12080               # JSON WebSocket port (JMRI default: 12080)
-    secure: false             # true → wss:// (for TLS / reverse-proxy setups)
-    mock: false               # true → simulated data, no hardware needed
+# ── Home Assistant ────────────────────────────────────────────────────────────
+# Optional: remove this section to turn Home Assistant off.
+# Enables room-control widgets (lights, switches) filtered by area.
+# Get a Long-Lived Access Token from HA Profile → Security.
+homeAssistant:
+  url: http://homeassistant.local:8123
+  token: ''                   # Paste your Long-Lived Access Token here
+  area: train_room            # HA area_id: only entities in this area appear
 
-    # ── DC locos via DCC-EX ────────────────────────────────────────────────
-    # Locos on addresses 30-32 get PWM frequency buttons instead of function
-    # buttons (Supersonic is set on acquire). To run them through a separate
-    # DCC-EX connection, list its prefix under commandStations below, then pick
-    # that command station in the throttle widget's settings.
-
-    # ── Command station power buttons ──────────────────────────────────────
-    # Controls the power toggle buttons shown in the header toolbar.
-    # Three modes — choose one:
-
-    # Mode A — explicit stations (one button per entry):
-    commandStations:
-      - name: DCC             # Label shown on the button
-        prefix: "L"           # System connection prefix (must match JMRI)
-      - name: Trams
-        prefix: D             # e.g. a DCC-EX connection for DC locos
-
-    # Mode B — auto-discover stations from JMRI:
-    # commandStations:
-    #   discover: true
-
-    # Mode C — single combined power button:
-    # (remove or comment out the commandStations key entirely)
-
-  # ── Home Assistant ───────────────────────────────────────────────────────
-  # Optional. Enables HA entity widgets (lights, switches) filtered by area.
-  # Get a Long-Lived Access Token from HA Profile → Security.
-  homeassistant:
-    enabled: true
-    url: http://homeassistant.local:8123
-    token: ''                 # Paste your Long-Lived Access Token here
-    area: train_room          # HA area_id — only entities in this area appear
+# ── Hidden command stations ───────────────────────────────────────────────────
+# Prefixes of command stations to leave out of the header (see Settings).
+hiddenStations: []
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
 # Dashboard tabs are created and arranged through the visual editor in the app.

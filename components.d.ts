@@ -15,6 +15,7 @@ declare module 'vue' {
     HeaderButtons: typeof import('./src/components/HeaderButtons.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SettingsDialog: typeof import('./src/components/SettingsDialog.vue')['default']
     TabCanvas: typeof import('./src/components/TabCanvas.vue')['default']
     TabManager: typeof import('./src/components/TabManager.vue')['default']
     UAlert: typeof import('./node_modules/@nuxt/ui/dist/runtime/components/Alert.vue')['default']

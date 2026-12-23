@@ -1,166 +1,160 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import type { Config } from '@/core/types'
 
 const STORAGE_KEY = 'yardbird:config'
 
+const stored: Config = {
+  jmri: { host: 'raspi-jmri.local', port: 12080 },
+  tabs: [{
+    id: 't1', name: 'Main', icon: 'i-mdi-train',
+    widgets: [{ id: 'w1', type: 'jmri-light', grid: { x: 0, y: 0, w: 2, h: 1 }, config: { name: 'IL1' } }],
+  }],
+}
+
+// The store loads once when the module is imported, so each test imports it fresh
 async function freshConfig() {
   vi.resetModules()
-  const { useConfig } = await import('@/core/useConfig')
-  const cfg = useConfig()
-  // init() is synchronous now — no YAML wait needed
-  return cfg
+  const mod = await import('@/core/useConfig')
+  return { cfg: mod.useConfig(), isMockMode: mod.isMockMode }
 }
 
 describe('useConfig', () => {
   beforeEach(() => {
     localStorage.clear()
+    window.history.replaceState({}, '', '/')
   })
 
-  describe('needsSetup', () => {
-    it('is true when localStorage is empty', async () => {
-      const { needsSetup } = await freshConfig()
-      expect(needsSetup.value).toBe(true)
+  describe('loading', () => {
+    it('starts empty and not configured when nothing is stored', async () => {
+      const { cfg } = await freshConfig()
+      expect(cfg.config.value).toEqual({ jmri: { host: '', port: 12080 }, tabs: [] })
+      expect(cfg.configured.value).toBe(false)
     })
 
-    it('is false when valid config exists in localStorage', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [],
-      }
+    it('loads a stored config', async () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const { needsSetup } = await freshConfig()
-      expect(needsSetup.value).toBe(false)
+      const { cfg } = await freshConfig()
+      expect(cfg.jmri.value.host).toBe('raspi-jmri.local')
+      expect(cfg.tabs.value).toHaveLength(1)
+      expect(cfg.configured.value).toBe(true)
     })
 
-    it('is true when localStorage has wrong version', async () => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 99, connections: {}, tabs: [] }))
-      const { needsSetup } = await freshConfig()
-      expect(needsSetup.value).toBe(true)
+    it('falls back to empty on invalid JSON', async () => {
+      localStorage.setItem(STORAGE_KEY, '{not json')
+      const { cfg } = await freshConfig()
+      expect(cfg.configured.value).toBe(false)
+      expect(cfg.tabs.value).toEqual([])
     })
 
-    it('is true when localStorage has invalid JSON', async () => {
-      localStorage.setItem(STORAGE_KEY, 'not-valid-json')
-      const { needsSetup } = await freshConfig()
-      expect(needsSetup.value).toBe(true)
+    it('repairs a stored config with a bad widget instead of rejecting it', async () => {
+      const bad = { ...stored, tabs: [{ ...stored.tabs[0], widgets: [...stored.tabs[0].widgets, { id: 'x', type: 'gone' }] }] }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(bad))
+      const { cfg } = await freshConfig()
+      expect(cfg.tabs.value[0].widgets.map(w => w.id)).toEqual(['w1'])
+    })
+
+    it('does not read the old stored shape', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, connections: { jmri: { host: 'old', port: 1 } }, tabs: [] }))
+      const { cfg } = await freshConfig()
+      expect(cfg.configured.value).toBe(false)
     })
   })
 
-  describe('init — loads from localStorage', () => {
-    it('loads tabs from localStorage', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [{ id: 'stored-tab', name: 'Stored Tab', icon: 'i-mdi-home', widgets: [] }],
-      }
+  describe('mock mode', () => {
+    it('is off by default and on with ?mock', async () => {
+      expect((await freshConfig()).isMockMode()).toBe(false)
+      window.history.replaceState({}, '', '/?mock')
+      expect((await freshConfig()).isMockMode()).toBe(true)
+    })
+
+    it('counts as configured without a host', async () => {
+      window.history.replaceState({}, '', '/?mock')
+      const { cfg } = await freshConfig()
+      expect(cfg.configured.value).toBe(true)
+    })
+  })
+
+  describe('update', () => {
+    it('merges the patch and persists it', async () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const { tabs } = await freshConfig()
-      expect(tabs.value[0].id).toBe('stored-tab')
+      const { cfg } = await freshConfig()
+      cfg.update({ jmri: { host: 'other.local', port: 9000 }, debug: true })
+      expect(cfg.jmri.value.host).toBe('other.local')
+      expect(cfg.debug.value).toBe(true)
+      expect(cfg.tabs.value).toHaveLength(1)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).jmri.port).toBe(9000)
     })
 
+    it('works on a fresh install', async () => {
+      const { cfg } = await freshConfig()
+      cfg.update({ jmri: { host: 'first.local', port: 12080 } })
+      expect(cfg.configured.value).toBe(true)
+    })
+
+    it('removes Home Assistant when set to undefined', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, homeAssistant: { url: 'http://ha', token: 't', area: 'a' } }))
+      const { cfg } = await freshConfig()
+      cfg.update({ homeAssistant: undefined })
+      expect(cfg.homeAssistant.value).toBeUndefined()
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).homeAssistant).toBeUndefined()
+    })
   })
 
-  describe('save', () => {
-    it('merges top-level fields and persists to localStorage', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [],
-      }
+  describe('tabs and widgets', () => {
+    it('saveTabs replaces the tabs', async () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const { save, tabs } = await freshConfig()
-      save({ tabs: [{ id: 'new-tab', name: 'New', icon: 'i-mdi-train', widgets: [] }] })
-      expect(tabs.value[0].id).toBe('new-tab')
-      const persisted = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
-      expect(persisted.tabs[0].id).toBe('new-tab')
+      const { cfg } = await freshConfig()
+      cfg.saveTabs([])
+      expect(cfg.tabs.value).toEqual([])
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).tabs).toEqual([])
     })
-  })
 
-  describe('saveTabs', () => {
-    it('replaces tabs and persists', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [],
-      }
+    it('updateWidgetConfig changes only that widget', async () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const { saveTabs, tabs } = await freshConfig()
-      saveTabs([{ id: 'x', name: 'X', icon: 'i-mdi-home', widgets: [] }])
-      expect(tabs.value).toHaveLength(1)
-      expect(tabs.value[0].id).toBe('x')
+      const { cfg } = await freshConfig()
+      cfg.updateWidgetConfig('w1', { name: 'IL2' })
+      expect(cfg.tabs.value[0].widgets[0].config).toEqual({ name: 'IL2' })
+      cfg.updateWidgetConfig('missing', { name: 'x' })
+      expect(cfg.tabs.value[0].widgets[0].config).toEqual({ name: 'IL2' })
     })
   })
 
-  describe('saveConnections', () => {
-    it('replaces connections and persists', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [],
-      }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const { saveConnections, connections } = await freshConfig()
-      saveConnections({ jmri: { host: '192.168.1.1', port: 12080 } })
-      expect(connections.value.jmri?.host).toBe('192.168.1.1')
+  describe('replace', () => {
+    it('swaps in the new config and persists it', async () => {
+      const { cfg } = await freshConfig()
+      cfg.replace(stored)
+      expect(cfg.configured.value).toBe(true)
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).jmri.host).toBe('raspi-jmri.local')
     })
 
-    it('works when needsSetup (no existing config) and clears needsSetup', async () => {
-      const { saveConnections, needsSetup, jmri } = await freshConfig()
-      expect(needsSetup.value).toBe(true)
-      saveConnections({ jmri: { host: 'newhost', port: 12080 } })
-      expect(needsSetup.value).toBe(false)
-      expect(jmri.value?.host).toBe('newhost')
-      const persisted = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
-      expect(persisted.connections.jmri.host).toBe('newhost')
+    it('keeps the stored Home Assistant token when the import has none for the same url', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, homeAssistant: { url: 'http://ha', token: 'keep-me', area: 'a' } }))
+      const { cfg } = await freshConfig()
+      cfg.replace({ ...stored, homeAssistant: { url: 'http://ha', token: '', area: 'b' } })
+      expect(cfg.homeAssistant.value).toEqual({ url: 'http://ha', token: 'keep-me', area: 'b' })
     })
-  })
 
-  describe('applyImport', () => {
-    it('sets config, clears needsSetup, and persists', async () => {
-      const { applyImport, needsSetup, jmri } = await freshConfig()
-      expect(needsSetup.value).toBe(true)
-      applyImport({
-        version: 1,
-        connections: { jmri: { host: 'imported', port: 12080 } },
-        tabs: [],
-      })
-      expect(needsSetup.value).toBe(false)
-      expect(jmri.value?.host).toBe('imported')
-    })
-  })
-
-  describe('updateWidgetConfig', () => {
-    it('replaces one widget config across tabs and persists it', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [
-          { id: 'a', name: 'A', widgets: [{ id: 'w1', type: 'jmri-throttle', grid: { x: 0, y: 0, w: 4, h: 5 }, config: { address: 11 } }] },
-          { id: 'b', name: 'B', widgets: [{ id: 'w2', type: 'jmri-throttle', grid: { x: 0, y: 0, w: 4, h: 5 }, config: { address: 3 } }] },
-        ],
-      }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const cfg = await freshConfig()
-      cfg.updateWidgetConfig('w2', { address: 1, commandStation: 'D' })
-      expect(cfg.tabs.value[1].widgets[0].config).toEqual({ address: 1, commandStation: 'D' })
-      expect(cfg.tabs.value[0].widgets[0].config).toEqual({ address: 11 })
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
-      expect(saved.tabs[1].widgets[0].config.address).toBe(1)
+    it('does not carry the token over to a different Home Assistant', async () => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, homeAssistant: { url: 'http://ha', token: 'keep-me', area: 'a' } }))
+      const { cfg } = await freshConfig()
+      cfg.replace({ ...stored, homeAssistant: { url: 'http://other', token: '', area: 'a' } })
+      expect(cfg.homeAssistant.value?.token).toBe('')
     })
   })
 
   describe('reset', () => {
-    it('removes config from localStorage and sets needsSetup', async () => {
-      const stored = {
-        version: 1,
-        connections: { jmri: { host: 'localhost', port: 12080 } },
-        tabs: [],
-      }
+    it('clears storage and returns to an unconfigured state', async () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-      const { reset, needsSetup } = await freshConfig()
-      expect(needsSetup.value).toBe(false)
-      reset()
+      const { cfg } = await freshConfig()
+      cfg.reset()
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
-      expect(needsSetup.value).toBe(true)
+      expect(cfg.configured.value).toBe(false)
+      expect(cfg.tabs.value).toEqual([])
     })
+  })
+
+  it('exposes hidden stations as an empty list by default', async () => {
+    const { cfg } = await freshConfig()
+    expect(cfg.hiddenStations.value).toEqual([])
   })
 })
