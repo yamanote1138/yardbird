@@ -129,6 +129,7 @@ In edit mode, the tab bar right side shows:
 | **Throttle** (`jmri-throttle`) | JMRI | DCC address, command station (loco can also be changed at runtime) |
 | **Turnout** (`jmri-turnout`) | JMRI | JMRI turnout system name |
 | **Light** (`jmri-light`) | JMRI | JMRI light system name |
+| **Sensor** (`jmri-sensor`) | JMRI | JMRI sensor system name; shows Active/Inactive and when it last went active |
 | **Command Station** (`jmri-power`) | JMRI | Connection prefix, label |
 | **Room Control** (`ha-entity`) | Home Assistant | HA entity ID |
 

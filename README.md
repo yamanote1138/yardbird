@@ -26,6 +26,7 @@ YardBird is a pure frontend SPA that connects directly to your layout hardware �
 - **Quick loco swaps** — change which loco a throttle drives without entering edit mode, with your recent locos one tap away
 - **Turnouts** — toggle switch positions via JMRI / LCC
 - **Lights** — toggle LCC lights, independent of track power
+- **Sensors** — live state of any JMRI sensor, with when it last fired
 - **DC locos via DCC-EX** — addresses 30–32 get PWM frequency buttons for DC running through a DCC-EX connection
 - **Command station power** — per-connection power buttons with combined on/off in the header
 - **Home Assistant** — control HA lights and switches from your dashboard

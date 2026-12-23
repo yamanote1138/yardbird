@@ -46,6 +46,17 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetDefinition> = {
     component: () => import('@/plugins/jmri/components/LightWidget.vue'),
   },
 
+  'jmri-sensor': {
+    type: 'jmri-sensor',
+    name: 'Sensor',
+    icon: 'i-mdi-motion-sensor',
+    plugin: 'jmri',
+    defaultSize: { x: 0, y: 0, w: 2, h: 1 },
+    minSize: { w: 2, h: 1 },
+    hasConfig: true,
+    component: () => import('@/plugins/jmri/components/SensorWidget.vue'),
+  },
+
   'jmri-power': {
     type: 'jmri-power',
     name: 'Command Station',

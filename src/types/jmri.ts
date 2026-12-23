@@ -1,8 +1,8 @@
 import type { PowerState } from 'jmri-client'
-import { TurnoutState, LightState } from 'jmri-client'
+import { TurnoutState, LightState, SensorState } from 'jmri-client'
 
 // Re-export for use in components
-export { TurnoutState, LightState }
+export { TurnoutState, LightState, SensorState }
 
 // JMRI's throttle direction is a boolean: true is forward
 export const Direction = { FORWARD: true, REVERSE: false } as const
@@ -48,10 +48,20 @@ export interface LightData {
   state: LightState;      // Current state
 }
 
+export interface SensorData {
+  name: string;           // System name: IS1, MS02.01...;02.01..., etc.
+  userName?: string;      // User-friendly name
+  comment?: string;       // User comment
+  state: SensorState;     // Current state
+  lastChanged?: number;   // Epoch ms of the last change seen this session
+  lastActive?: number;    // Epoch ms of the last time it went ACTIVE this session
+}
+
 export interface JmriState {
   power: PowerState;
   roster: Map<number, RosterEntry>;
   throttles: Map<number, Throttle>;
   turnouts: Map<string, TurnoutData>;
   lights: Map<string, LightData>;
+  sensors: Map<string, SensorData>;
 }

@@ -32,6 +32,7 @@ export type WidgetType =
   | 'jmri-throttle'
   | 'jmri-turnout'
   | 'jmri-light'
+  | 'jmri-sensor'
   | 'ha-entity'
 
 export interface WidgetGridPos {

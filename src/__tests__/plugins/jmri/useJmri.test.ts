@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { useJmri, ConnectionState } from '@/plugins/jmri'
-import { PowerState, LightState } from 'jmri-client'
+import { PowerState, LightState, SensorState } from 'jmri-client'
 
 const MOCK_SETTINGS = {
   host: 'localhost',
@@ -59,6 +59,7 @@ describe('useJmri', () => {
       disconnect()
       expect(jmriState.value.throttles.size).toBe(0)
       expect(jmriState.value.lights.size).toBe(0)
+      expect(jmriState.value.sensors.size).toBe(0)
       expect(jmriState.value.turnouts.size).toBe(0)
     })
   })
@@ -94,6 +95,17 @@ describe('useJmri', () => {
       await vi.waitFor(() => {
         expect(jmriState.value.lights.get('IL1')?.state).toBe(LightState.ON)
       }, { timeout: 3000 })
+    })
+  })
+
+  describe('sensors', () => {
+    it('populates sensors automatically on connect', async () => {
+      const { sensors, jmriState } = await connectMock()
+      await vi.waitFor(() => {
+        expect(sensors.value.length).toBeGreaterThan(0)
+      }, { timeout: 3000 })
+      expect(jmriState.value.sensors.get('IS2')?.state).toBe(SensorState.ACTIVE)
+      expect(jmriState.value.sensors.get('IS1')?.userName).toBe('Block 1 Occupancy')
     })
   })
 

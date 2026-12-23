@@ -49,6 +49,7 @@ src/
 │       ├── ThrottleConfig.vue
 │       ├── TurnoutConfig.vue
 │       ├── LightConfig.vue
+│       ├── SensorConfig.vue
 │       ├── HaEntityConfig.vue
 │       └── PowerConfig.vue
 │
@@ -61,6 +62,7 @@ src/
 │   │       ├── ThrottleWidget.vue, ThrottleCard.vue
 │   │       ├── TurnoutWidget.vue
 │   │       ├── LightWidget.vue
+│   │       ├── SensorWidget.vue
 │   │       ├── PowerWidget.vue
 │   │       ├── RosterCard.vue
 │   │       └── LocomotiveHeader.vue
@@ -153,7 +155,7 @@ Vite aliases `jmri-client` to `node_modules/jmri-client/dist/browser/jmri-client
 - Tapping a speed step ramps to exactly that level at 2 s per step (distance rounded to whole steps, 100 ms ticks). A new tap cancels the running ramp and re-targets from the current speed
 - Speed comes back from JMRI rounded to the decoder's 128 speed steps (30% → 0.3016), so the "already there" check and the segment colors allow 0.005 of slack
 - Direction change while moving: ramp to 0, wait 500 ms, flip, wait 100 ms, ramp back. Any speed tap, brake, or E-stop during that cancels the flip
-- E-stop sends speed 0 (jmri-client's `emergencyStop()` does the same) and cancels any ramp
+- E-stop sends speed 0 and cancels any ramp
 
 ### Runtime Loco Swap
 

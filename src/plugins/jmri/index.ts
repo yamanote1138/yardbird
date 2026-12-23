@@ -5,9 +5,9 @@
 
 import { ref, computed } from 'vue'
 import { logger } from '@/utils/logger'
-import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData } from '@/types/jmri'
+import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData, SensorData } from '@/types/jmri'
 
-import { JmriClient, PowerState, LightState } from 'jmri-client'
+import { JmriClient, PowerState, LightState, SensorState } from 'jmri-client'
 import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
 import type { CommandStation, CommandStationsConfig } from '@/core/types'
 
@@ -46,7 +46,8 @@ const jmriState = ref<JmriState>({
   roster: new Map(),
   throttles: new Map(),
   turnouts: new Map(),
-  lights: new Map()
+  lights: new Map(),
+  sensors: new Map()
 })
 
 // Group name → resolved entries; populated by fetchRosterGroups()
@@ -227,6 +228,13 @@ export function useJmri() {
       } catch (error) {
         logger.error('Failed to fetch lights on connect:', error)
       }
+
+      // Fetch sensors
+      try {
+        await fetchSensors()
+      } catch (error) {
+        logger.error('Failed to fetch sensors on connect:', error)
+      }
     })
 
     jmriClient.on('compatibility', (result) => {
@@ -338,6 +346,20 @@ export function useJmri() {
       } else {
         jmriState.value.lights.set(name, { name, state })
       }
+    })
+
+    jmriClient.on('sensor:changed', (name: string, state: SensorState) => {
+      logger.debug(`Sensor ${name} changed to`, state)
+
+      const now = Date.now()
+      const existing = jmriState.value.sensors.get(name)
+      const lastActive = state === SensorState.ACTIVE ? now : existing?.lastActive
+      jmriState.value.sensors.set(name, {
+        ...(existing ?? { name }),
+        state,
+        lastChanged: now,
+        lastActive,
+      })
     })
 
     jmriClient.on('throttle:updated', (throttleId: string, data: any) => {
@@ -722,6 +744,38 @@ export function useJmri() {
   }
 
   /**
+   * Fetch sensors from JMRI and subscribe to their changes
+   */
+  async function fetchSensors() {
+    if (!jmriClient) {
+      logger.error('Cannot fetch sensors: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info('Fetching sensors from JMRI')
+      const sensors = await jmriClient.watchSensors()
+
+      for (const sensor of sensors) {
+        const previous = jmriState.value.sensors.get(sensor.name)
+        const sensorData: SensorData = {
+          name: sensor.name,
+          userName: sensor.userName ?? undefined,
+          comment: sensor.comment ?? undefined,
+          state: sensor.state ?? SensorState.UNKNOWN,
+          lastChanged: previous?.lastChanged,
+          lastActive: previous?.lastActive,
+        }
+        jmriState.value.sensors.set(sensor.name, sensorData)
+      }
+
+      logger.info(`Loaded ${sensors.length} sensors from JMRI`)
+    } catch (error) {
+      logger.error('Failed to fetch sensors:', error)
+    }
+  }
+
+  /**
    * Toggle light state (ON <-> OFF)
    */
   async function toggleLight(name: string) {
@@ -1085,6 +1139,7 @@ export function useJmri() {
     jmriState.value.roster.clear()
     jmriState.value.turnouts.clear()
     jmriState.value.lights.clear()
+    jmriState.value.sensors.clear()
     groupedRosterEntries.value.clear()
     jmriState.value.power = 0
     railroadName.value = 'Model Railroad'
@@ -1120,6 +1175,7 @@ export function useJmri() {
     throttles: computed(() => Array.from(jmriState.value.throttles.values())),
     turnouts: computed(() => Array.from(jmriState.value.turnouts.values())),
     lights: computed(() => Array.from(jmriState.value.lights.values())),
+    sensors: computed(() => Array.from(jmriState.value.sensors.values())),
     power: computed(() => jmriState.value.power),
     // Methods
     initialize,
@@ -1133,6 +1189,7 @@ export function useJmri() {
     fetchRosterGroups,
     fetchTurnouts,
     fetchLights,
+    fetchSensors,
     toggleLight,
     acquireThrottle,
     idleThrottle,

@@ -11,7 +11,7 @@ This file contains project conventions, architecture decisions, and development 
 - **Vite** for fast development and building
 - **Nuxt UI 4** + **Tailwind CSS 4** for responsive UI components
 - **Iconify** (Material Design Icons + Heroicons) for icons
-- **jmri-client 5.2+** for WebSocket-based JMRI communication (includes connection prefix support; F29–F68 support added in 5.2.0)
+- **jmri-client 6** for WebSocket-based JMRI communication (JMRI 5.19+; typed API, `watch*` subscriptions, connection prefix support, F0–F84)
 - **js-yaml** for YAML import/export (`useYamlConfig.ts`)
 - **gridstack 14** for drag-and-drop / resize dashboard grid (widget canvas; uses `mode: 'float'`, not the removed `float: true`)
 - **vue-draggable-plus** (SortableJS) for tab reordering in edit mode
@@ -56,6 +56,7 @@ src/
 │       ├── ThrottleConfig.vue
 │       ├── TurnoutConfig.vue
 │       ├── LightConfig.vue
+│       ├── SensorConfig.vue
 │       ├── HaEntityConfig.vue
 │       └── PowerConfig.vue
 │
@@ -66,7 +67,7 @@ src/
 │   │   ├── useRecentLocos.ts       — Last 5 acquired locos (localStorage yardbird:recentLocos)
 │   │   └── components/
 │   │       ├── ThrottleWidget.vue, ThrottleCard.vue
-│   │       ├── TurnoutWidget.vue, LightWidget.vue, PowerWidget.vue
+│   │       ├── TurnoutWidget.vue, LightWidget.vue, SensorWidget.vue, PowerWidget.vue
 │   │       └── RosterCard.vue, LocomotiveHeader.vue
 │   └── homeassistant/
 │       ├── index.ts                — useHomeAssistant composable (singleton)
@@ -119,7 +120,7 @@ public/
    - A new tap cancels the running ramp and re-targets from the current speed
    - JMRI echoes speed rounded to 128 DCC steps (30% → 0.3016) — "already there" check and segment colors use `AT_TARGET_TOLERANCE` (0.005)
    - Direction while moving: ramp to 0, 500 ms, flip, 100 ms, ramp back; any speed tap / brake / E-stop cancels the flip
-   - E-stop is speed 0 — jmri-client's `emergencyStop()` is also just `setSpeed(0)`
+   - E-stop is speed 0 (jmri-client 6 has no `emergencyStop()`)
 
 4b. **Runtime Loco Swap**
    - Released throttle widgets show **Change loco** → opens the normal throttle config modal → `useConfig().updateWidgetConfig()`
@@ -148,7 +149,7 @@ public/
 
 10. **Roster Groups**
     - `rosterGroups` in YAML maps JMRI group names to command station prefixes (no address lists)
-    - `fetchRosterGroups()` calls `getRosterGroups()` + `getRosterEntriesByGroup()` from jmri-client v5.1+
+    - `fetchRosterGroups()` calls `getRosterGroups()` + `getRosterEntriesByGroup()` from jmri-client
     - All fetched entries are added to `jmriState.roster`; only configured groups go into `groupedRosterEntries`
     - `groupedRoster` computed: entries per configured group; `ungroupedRoster` computed: entries not in any configured group
     - `jmri-client` exports its own `RosterGroup` type — our config type is `RosterGroupConfig` to avoid collision
@@ -170,7 +171,7 @@ interface StoredConfig {
   tabs: TabConfig[]   // TabConfig now includes widgets: WidgetInstance[]
 }
 
-type WidgetType = 'jmri-power' | 'jmri-throttle' | 'jmri-turnout' | 'jmri-light' | 'ha-entity'
+type WidgetType = 'jmri-power' | 'jmri-throttle' | 'jmri-turnout' | 'jmri-light' | 'jmri-sensor' | 'ha-entity'
 
 interface WidgetInstance {
   id: string                        // crypto.randomUUID()
@@ -349,7 +350,7 @@ Set `mock: true` in the JMRI connection config on the setup screen.
 
 - **Connection lifecycle**: autoConnect off → manual connect → resolve power zones → fetch power/turnouts/lights → fetch roster
 - **Throttles**: created on-demand by DCC address; stored in Map
-- **Lights**: LCC-based, independent of DCC power; fetched on connect via `listLights()`
+- **Lights**: LCC-based, independent of DCC power; fetched and subscribed on connect via `watchLights()`; sensors the same way via `watchSensors()` (state tracks `lastChanged`/`lastActive` for short pulses such as beam breaks)
 - **Power zones**: `getSystemConnections()` is only called when `discover: true` — avoid calling it unconditionally as it can time out on some JMRI versions
 - **DCC-EX reconnect**: if JMRI loses its connection to DCC-EX (e.g. command station power-cycled), JMRI does NOT auto-reconnect — restart JMRI to restore. Affected power zones show UNKNOWN in this state.
 - **DC loco PWM control (addresses 30–32)**: DCC-EX DC mode locos use F29/F30/F31 to set PWM frequency (Default/High Freq/Supersonic). `ThrottleCard` shows dedicated mutually exclusive PWM buttons instead of standard function buttons for these addresses; F31 (Supersonic) is set automatically on acquire. Requires jmri-client 5.2+ for F29+ support.
