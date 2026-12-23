@@ -35,6 +35,7 @@ export type WidgetType =
   | 'jmri-sensor'
   | 'jmri-clock'
   | 'jmri-memory'
+  | 'jmri-route'
   | 'ha-entity'
 
 export interface WidgetGridPos {

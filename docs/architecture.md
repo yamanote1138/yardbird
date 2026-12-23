@@ -51,6 +51,7 @@ src/
 │       ├── LightConfig.vue
 │       ├── SensorConfig.vue
 │       ├── MemoryConfig.vue
+│       ├── RouteConfig.vue
 │       ├── HaEntityConfig.vue
 │       └── PowerConfig.vue
 │
@@ -66,6 +67,7 @@ src/
 │   │       ├── SensorWidget.vue
 │   │       ├── ClockWidget.vue
 │   │       ├── MemoryWidget.vue
+│   │       ├── RouteWidget.vue
 │   │       ├── PowerWidget.vue
 │   │       ├── RosterCard.vue
 │   │       └── LocomotiveHeader.vue

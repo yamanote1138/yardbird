@@ -5,9 +5,9 @@
 
 import { ref, computed } from 'vue'
 import { logger } from '@/utils/logger'
-import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData, SensorData, MemoryData } from '@/types/jmri'
+import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData, SensorData, MemoryData, RouteData } from '@/types/jmri'
 
-import { JmriClient, PowerState, LightState, SensorState } from 'jmri-client'
+import { JmriClient, PowerState, LightState, SensorState, RouteState } from 'jmri-client'
 import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
 import type { CommandStation, CommandStationsConfig } from '@/core/types'
 
@@ -48,7 +48,8 @@ const jmriState = ref<JmriState>({
   turnouts: new Map(),
   lights: new Map(),
   sensors: new Map(),
-  memories: new Map()
+  memories: new Map(),
+  routes: new Map()
 })
 
 // Group name → resolved entries; populated by fetchRosterGroups()
@@ -249,6 +250,13 @@ export function useJmri() {
       } catch (error) {
         logger.error('Failed to fetch memories on connect:', error)
       }
+
+      // Fetch routes
+      try {
+        await fetchRoutes()
+      } catch (error) {
+        logger.error('Failed to fetch routes on connect:', error)
+      }
     })
 
     jmriClient.on('compatibility', (result) => {
@@ -374,6 +382,13 @@ export function useJmri() {
         lastChanged: now,
         lastActive,
       })
+    })
+
+    jmriClient.on('route:changed', (name: string, state: RouteState) => {
+      logger.debug(`Route ${name} changed to`, state)
+
+      const existing = jmriState.value.routes.get(name)
+      jmriState.value.routes.set(name, { ...(existing ?? { name }), state })
     })
 
     jmriClient.on('memory:changed', (name: string, value: unknown) => {
@@ -827,6 +842,52 @@ export function useJmri() {
   }
 
   /**
+   * Fetch routes from JMRI and subscribe to their changes
+   */
+  async function fetchRoutes() {
+    if (!jmriClient) {
+      logger.error('Cannot fetch routes: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info('Fetching routes from JMRI')
+      const routes = await jmriClient.watchRoutes()
+
+      for (const route of routes) {
+        jmriState.value.routes.set(route.name, {
+          name: route.name,
+          userName: route.userName ?? undefined,
+          comment: route.comment ?? undefined,
+          state: route.state ?? RouteState.UNKNOWN,
+        })
+      }
+
+      logger.info(`Loaded ${routes.length} routes from JMRI`)
+    } catch (error) {
+      logger.error('Failed to fetch routes:', error)
+    }
+  }
+
+  /**
+   * Activate a route so JMRI runs its actions
+   */
+  async function activateRoute(name: string) {
+    if (!jmriClient || connectionState.value !== ConnectionState.CONNECTED) {
+      logger.error('Cannot activate route: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info(`Activating route ${name}`)
+      await jmriClient.activateRoute(name)
+    } catch (error) {
+      logger.error(`Failed to activate route ${name}:`, error)
+      throw error
+    }
+  }
+
+  /**
    * Set a memory's text value (null clears it)
    */
   async function setMemory(name: string, value: string | null) {
@@ -1213,6 +1274,7 @@ export function useJmri() {
     jmriState.value.lights.clear()
     jmriState.value.sensors.clear()
     jmriState.value.memories.clear()
+    jmriState.value.routes.clear()
     groupedRosterEntries.value.clear()
     jmriState.value.power = 0
     railroadName.value = 'Model Railroad'
@@ -1250,6 +1312,7 @@ export function useJmri() {
     lights: computed(() => Array.from(jmriState.value.lights.values())),
     sensors: computed(() => Array.from(jmriState.value.sensors.values())),
     memories: computed(() => Array.from(jmriState.value.memories.values())),
+    routes: computed(() => Array.from(jmriState.value.routes.values())),
     power: computed(() => jmriState.value.power),
     // Methods
     initialize,
@@ -1265,8 +1328,10 @@ export function useJmri() {
     fetchLights,
     fetchSensors,
     fetchMemories,
+    fetchRoutes,
     toggleLight,
     setMemory,
+    activateRoute,
     acquireThrottle,
     idleThrottle,
     releaseThrottle,

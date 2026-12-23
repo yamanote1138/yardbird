@@ -79,6 +79,17 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetDefinition> = {
     component: () => import('@/plugins/jmri/components/MemoryWidget.vue'),
   },
 
+  'jmri-route': {
+    type: 'jmri-route',
+    name: 'Route',
+    icon: 'i-mdi-routes',
+    plugin: 'jmri',
+    defaultSize: { x: 0, y: 0, w: 2, h: 1 },
+    minSize: { w: 2, h: 1 },
+    hasConfig: true,
+    component: () => import('@/plugins/jmri/components/RouteWidget.vue'),
+  },
+
   'jmri-power': {
     type: 'jmri-power',
     name: 'Command Station',

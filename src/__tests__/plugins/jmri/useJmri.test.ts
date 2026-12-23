@@ -61,6 +61,7 @@ describe('useJmri', () => {
       expect(jmriState.value.lights.size).toBe(0)
       expect(jmriState.value.sensors.size).toBe(0)
       expect(jmriState.value.memories.size).toBe(0)
+      expect(jmriState.value.routes.size).toBe(0)
       expect(jmriState.value.turnouts.size).toBe(0)
     })
   })
@@ -107,6 +108,16 @@ describe('useJmri', () => {
       }, { timeout: 3000 })
       expect(jmriState.value.sensors.get('IS2')?.state).toBe(SensorState.ACTIVE)
       expect(jmriState.value.sensors.get('IS1')?.userName).toBe('Block 1 Occupancy')
+    })
+  })
+
+  describe('routes', () => {
+    it('populates routes automatically on connect', async () => {
+      const { routes, jmriState } = await connectMock()
+      await vi.waitFor(() => {
+        expect(routes.value.length).toBeGreaterThan(0)
+      }, { timeout: 3000 })
+      expect(jmriState.value.routes.has('IORTE1')).toBe(true)
     })
   })
 

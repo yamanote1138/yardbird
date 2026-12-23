@@ -27,6 +27,7 @@ YardBird is a pure frontend SPA that connects directly to your layout hardware �
 - **Turnouts** — toggle switch positions via JMRI / LCC
 - **Lights** — toggle LCC lights, independent of track power
 - **Sensors** — live state of any JMRI sensor, with when it last fired
+- **Routes** — activate any JMRI route
 - **Memories** — show any JMRI memory's value, with optional buttons that write a value to it
 - **Fast clock** — the JMRI fast clock time and rate
 - **DC locos via DCC-EX** — addresses 30–32 get PWM frequency buttons for DC running through a DCC-EX connection
