@@ -57,6 +57,12 @@ export interface SensorData {
   lastActive?: number;    // Epoch ms of the last time it went ACTIVE this session
 }
 
+export interface MemoryData {
+  name: string;           // System name: IMCURRENTTIME, IMRATEFACTOR, etc.
+  userName?: string;      // User-friendly name
+  value: string | null;   // Text value; null when empty (objects are stored as JSON)
+}
+
 export interface JmriState {
   power: PowerState;
   roster: Map<number, RosterEntry>;
@@ -64,4 +70,5 @@ export interface JmriState {
   turnouts: Map<string, TurnoutData>;
   lights: Map<string, LightData>;
   sensors: Map<string, SensorData>;
+  memories: Map<string, MemoryData>;
 }

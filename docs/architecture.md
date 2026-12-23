@@ -63,6 +63,7 @@ src/
 │   │       ├── TurnoutWidget.vue
 │   │       ├── LightWidget.vue
 │   │       ├── SensorWidget.vue
+│   │       ├── ClockWidget.vue
 │   │       ├── PowerWidget.vue
 │   │       ├── RosterCard.vue
 │   │       └── LocomotiveHeader.vue

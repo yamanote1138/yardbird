@@ -5,7 +5,7 @@
 
 import { ref, computed } from 'vue'
 import { logger } from '@/utils/logger'
-import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData, SensorData } from '@/types/jmri'
+import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData, SensorData, MemoryData } from '@/types/jmri'
 
 import { JmriClient, PowerState, LightState, SensorState } from 'jmri-client'
 import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
@@ -47,7 +47,8 @@ const jmriState = ref<JmriState>({
   throttles: new Map(),
   turnouts: new Map(),
   lights: new Map(),
-  sensors: new Map()
+  sensors: new Map(),
+  memories: new Map()
 })
 
 // Group name → resolved entries; populated by fetchRosterGroups()
@@ -58,6 +59,12 @@ const isServerOnline = ref<boolean>(true) // Browser/web server connectivity
 const railroadName = ref<string>('Model Railroad')
 const jmriVersion = ref<string>('')
 const lastEvent = ref<JmriEvent | null>(null)
+// A memory holds text, or an object for idTags/reporters/roster entries; keep it as text
+function memoryText(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
 let jmriClient: JmriClient | null = null
 let currentSettings: JmriConnectionSettings | null = null
 const throttleIds = new Map<number, string>() // address -> throttleId mapping
@@ -235,6 +242,13 @@ export function useJmri() {
       } catch (error) {
         logger.error('Failed to fetch sensors on connect:', error)
       }
+
+      // Fetch memories (fast clock, show state, etc.)
+      try {
+        await fetchMemories()
+      } catch (error) {
+        logger.error('Failed to fetch memories on connect:', error)
+      }
     })
 
     jmriClient.on('compatibility', (result) => {
@@ -359,6 +373,16 @@ export function useJmri() {
         state,
         lastChanged: now,
         lastActive,
+      })
+    })
+
+    jmriClient.on('memory:changed', (name: string, value: unknown) => {
+      logger.debug(`Memory ${name} changed to`, value)
+
+      const existing = jmriState.value.memories.get(name)
+      jmriState.value.memories.set(name, {
+        ...(existing ?? { name }),
+        value: memoryText(value),
       })
     })
 
@@ -776,6 +800,33 @@ export function useJmri() {
   }
 
   /**
+   * Fetch memories from JMRI and subscribe to their changes
+   */
+  async function fetchMemories() {
+    if (!jmriClient) {
+      logger.error('Cannot fetch memories: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info('Fetching memories from JMRI')
+      const memories = await jmriClient.watchMemories()
+
+      for (const memory of memories) {
+        jmriState.value.memories.set(memory.name, {
+          name: memory.name,
+          userName: memory.userName ?? undefined,
+          value: memoryText(memory.value),
+        })
+      }
+
+      logger.info(`Loaded ${memories.length} memories from JMRI`)
+    } catch (error) {
+      logger.error('Failed to fetch memories:', error)
+    }
+  }
+
+  /**
    * Toggle light state (ON <-> OFF)
    */
   async function toggleLight(name: string) {
@@ -1140,6 +1191,7 @@ export function useJmri() {
     jmriState.value.turnouts.clear()
     jmriState.value.lights.clear()
     jmriState.value.sensors.clear()
+    jmriState.value.memories.clear()
     groupedRosterEntries.value.clear()
     jmriState.value.power = 0
     railroadName.value = 'Model Railroad'
@@ -1176,6 +1228,7 @@ export function useJmri() {
     turnouts: computed(() => Array.from(jmriState.value.turnouts.values())),
     lights: computed(() => Array.from(jmriState.value.lights.values())),
     sensors: computed(() => Array.from(jmriState.value.sensors.values())),
+    memories: computed(() => Array.from(jmriState.value.memories.values())),
     power: computed(() => jmriState.value.power),
     // Methods
     initialize,
@@ -1190,6 +1243,7 @@ export function useJmri() {
     fetchTurnouts,
     fetchLights,
     fetchSensors,
+    fetchMemories,
     toggleLight,
     acquireThrottle,
     idleThrottle,

@@ -57,6 +57,17 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetDefinition> = {
     component: () => import('@/plugins/jmri/components/SensorWidget.vue'),
   },
 
+  'jmri-clock': {
+    type: 'jmri-clock',
+    name: 'Fast Clock',
+    icon: 'i-mdi-clock-fast',
+    plugin: 'jmri',
+    defaultSize: { x: 0, y: 0, w: 2, h: 1 },
+    minSize: { w: 2, h: 1 },
+    hasConfig: false,
+    component: () => import('@/plugins/jmri/components/ClockWidget.vue'),
+  },
+
   'jmri-power': {
     type: 'jmri-power',
     name: 'Command Station',

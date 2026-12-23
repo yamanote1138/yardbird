@@ -130,6 +130,7 @@ In edit mode, the tab bar right side shows:
 | **Turnout** (`jmri-turnout`) | JMRI | JMRI turnout system name |
 | **Light** (`jmri-light`) | JMRI | JMRI light system name |
 | **Sensor** (`jmri-sensor`) | JMRI | JMRI sensor system name; shows Active/Inactive and when it last went active |
+| **Fast Clock** (`jmri-clock`) | JMRI | No settings; shows the JMRI fast clock time and rate (read from the `IMCURRENTTIME` / `IMRATEFACTOR` memories) |
 | **Command Station** (`jmri-power`) | JMRI | Connection prefix, label |
 | **Room Control** (`ha-entity`) | Home Assistant | HA entity ID |
 
