@@ -18,7 +18,7 @@ This file contains project conventions, architecture decisions, and development 
 - **Node.js 24+** required
 
 ### Current Version
-v8.7.1 — gridstack 14 and refreshed docs
+v9.0.0 — jmri-client 6, new widgets, simpler config
 
 ## User Context & Preferences
 
@@ -381,7 +381,7 @@ All phases implemented on `feat/visual-configurator`, merged to main at v8.0.0.
 
 ## Component Test Suite — Complete
 
-34 test files, 246 tests covering all components except TabCanvas and App.vue (Gridstack/DOM-heavy). Infrastructure: `src/__tests__/setup.ts` + `src/__tests__/test-utils.ts`. See the **Component Tests** section above for patterns.
+41 test files, 343 tests covering all components except TabCanvas and App.vue (Gridstack/DOM-heavy). Infrastructure: `src/__tests__/setup.ts` + `src/__tests__/test-utils.ts`. See the **Component Tests** section above for patterns.
 
 - [x] **Phase 1** — Config persistence layer: `src/core/types.ts`, `src/core/useConfig.ts`, update `App.vue`
 - [x] **Phase 2** — Edit mode toggle: `src/composables/useEditMode.ts`, edit button in header
@@ -402,4 +402,4 @@ All phases implemented on `feat/visual-configurator`, merged to main at v8.0.0.
 
 ---
 
-*Last updated: November 2026 — v8.7.1*
+*Last updated: December 2026 — v9.0.0*
