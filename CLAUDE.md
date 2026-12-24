@@ -65,6 +65,7 @@ src/
 │   ├── jmri/
 │   │   ├── index.ts                — useJmri composable (singleton)
 │   │   ├── speedRamp.ts            — createSpeedRamp: cancelable throttle ramping
+│   │   ├── dc.ts                   — DC cab detection (isDcEntry) and PWM readiness (dcStatus)
 │   │   ├── useRecentLocos.ts       — Last 5 acquired locos (localStorage yardbird:recentLocos)
 │   │   └── components/
 │   │       ├── ThrottleWidget.vue, ThrottleCard.vue
@@ -167,6 +168,7 @@ interface Config {
   jmri: { host: string; port: number; secure?: boolean }          // host '' until set up
   homeAssistant?: { url: string; token: string; area: string }   // present means enabled
   hiddenStations?: string[]                                      // command station prefixes hidden from the header
+  dcGroup?: string                                               // roster group marking DC cab slots (default 'dc')
   tabs: TabConfig[]   // TabConfig includes widgets: WidgetInstance[]
 }
 
@@ -350,7 +352,7 @@ Open the app with `?mock` on the address.
 - **Lights**: LCC-based, independent of DCC power; fetched and subscribed on connect via `watchLights()`; sensors the same way via `watchSensors()` (state tracks `lastChanged`/`lastActive` for short pulses such as beam breaks)
 - **Command stations**: `getSystemConnections()` is only called when `discover: true` — avoid calling it unconditionally as it can time out on some JMRI versions
 - **DCC-EX reconnect**: if JMRI loses its connection to DCC-EX (e.g. command station power-cycled), JMRI does NOT auto-reconnect — restart JMRI to restore. Affected power zones show UNKNOWN in this state.
-- **DC loco PWM control (addresses 30–32)**: DCC-EX DC mode locos use F29/F30/F31 to set PWM frequency (Default/High Freq/Supersonic). `ThrottleCard` shows dedicated mutually exclusive PWM buttons instead of standard function buttons for these addresses; F31 (Supersonic) is set automatically on acquire. Requires jmri-client 5.2+ for F29+ support.
+- **DC cab PWM control**: a DC cab is a roster entry in the `dc` group (name set by `Config.dcGroup`, in Settings) or an address in 30–33 (`plugins/jmri/dc.ts` `isDcEntry`). It is a cab slot for a DCC-EX track in DC mode, not a loco. Acquire records `Throttle.isDc`, sends F31 and waits up to 2 s for JMRI's echo (`confirmDcPwm`). `dcStatus()` is derived: `ready` once any of F29/F30/F31 is on, else `pending`, or `failed` after the timeout (toast + Retry button). `setThrottleSpeed` above 0 and `setThrottleDirection` are refused unless ready; brake, idle and E-stop never are. `ThrottleCard` shows mutually exclusive PWM buttons instead of function buttons; picking one turns the new function on before the old one off. Yardbird cannot see DCC-EX track modes.
 
 ## Troubleshooting
 

@@ -22,6 +22,7 @@ The cog in the header opens **Settings**:
 
 - **JMRI** — host, port, secure (WSS)
 - **Home Assistant** — URL, token, area (leave the URL blank to turn it off)
+- **DC cabs** — the roster group that marks DC cab slots (default `dc`)
 - **Debug logging**
 - **Command stations** — every JMRI connection that supplies track power, with a checkbox to show or hide its power button
 - **Layout file** — export, import and reset
@@ -31,6 +32,14 @@ Connection changes apply after a reload; Settings offers a Reload button.
 ### Command stations
 
 Command stations are not configured: YardBird asks JMRI for its power managers when it connects and gives each one a power button. Connections JMRI is known not to give power control (a PR4 programmer, for example) are left out. Hide any you don't want in Settings.
+
+### DC cabs
+
+On DCC-EX a track in DC mode is driven through a cab address, and DC motors must run a supersonic PWM frequency or they whine. YardBird treats a roster entry as a DC cab when it is in the roster group `dc` (change the name in Settings), or when its address is 30–33.
+
+A DC throttle shows the PWM buttons (Default F29, High Freq F30, Supersonic F31) instead of function buttons, plus a note to put the track in DC mode with that cab. On acquire YardBird sends F31 and waits for JMRI to echo it. Until one PWM function is confirmed on, speed and direction are locked; brake and E-stop always work. If the echo does not arrive within two seconds you get a toast and a **Retry** button.
+
+YardBird cannot see DCC-EX track modes (JMRI does not expose them); setting the track to DC is up to you. Many DC locos can share one cab, so give each cab one roster entry (named for the track, no decoder) rather than one per loco.
 
 ### Mock mode
 
@@ -59,6 +68,9 @@ homeAssistant:
 
 # Command station prefixes to hide from the header (see Settings)
 hiddenStations: []
+
+# Roster group that marks DC cab slots (optional, default 'dc')
+# dcGroup: dc
 
 # Tabs are managed in the visual editor. Leave empty for a fresh start.
 tabs: []
