@@ -353,7 +353,19 @@ describe('serverMessageEvent', () => {
       kind: 'server-message',
       names: [],
       message: 'Layout saved',
+      level: 'info',
     })
+  })
+
+  it('keeps the class JMRI gave the message', () => {
+    for (const type of ['error', 'info', 'success', 'warning']) {
+      expect(serverMessageEvent({ message: 'x', type })?.level).toBe(type)
+    }
+  })
+
+  it('treats a missing or unknown class as info', () => {
+    expect(serverMessageEvent({ message: 'x' })?.level).toBe('info')
+    expect(serverMessageEvent({ message: 'x', type: 'fatal' })?.level).toBe('info')
   })
 
   it('ignores blank or malformed notifications', () => {

@@ -137,6 +137,14 @@ const { initialize, disconnect, fetchRoster, fetchRosterGroups, isConnected, con
 const ha = useHomeAssistant()
 const toast = useToast()
 
+// How a message JMRI pushes unprompted looks, by the class JMRI gave it
+const MESSAGE_LOOK = {
+  info: { title: 'Message from JMRI', icon: 'i-mdi-message-text' },
+  success: { title: 'Message from JMRI', icon: 'i-mdi-check-circle' },
+  warning: { title: 'Warning from JMRI', icon: 'i-mdi-alert' },
+  error: { title: 'Error from JMRI', icon: 'i-mdi-alert-circle' },
+} as const
+
 watch(jmriLastEvent, (ev) => {
   if (!ev) return
   const count = ev.names.length
@@ -151,12 +159,13 @@ watch(jmriLastEvent, (ev) => {
       duration: 8000,
     })
   } else if (ev.kind === 'server-message') {
+    const look = MESSAGE_LOOK[ev.level ?? 'info']
     toast.add({
-      title: 'Message from JMRI',
+      title: look.title,
       description: ev.message,
-      color: 'info',
-      icon: 'i-mdi-message-text',
-      duration: 8000,
+      color: ev.level ?? 'info',
+      icon: look.icon,
+      duration: ev.level === 'error' ? 12000 : 8000,
     })
   } else if (ev.kind === 'dc-pwm-failed') {
     toast.add({

@@ -35,10 +35,15 @@ const BRAKE_RAMP_MS = 1500
 const BRAKE_STEP_MS = 100
 
 // Event surface for the UI to subscribe to (toast notifications).
+// The classes JMRI gives an unsolicited message
+export type MessageLevel = 'error' | 'info' | 'success' | 'warning'
+const MESSAGE_LEVELS: readonly string[] = ['error', 'info', 'success', 'warning']
+
 export interface JmriEvent {
   kind: 'preemptive-release' | 'unexpected-disconnect-released' | 'server-message' | 'dc-pwm-failed'
   names: string[]
   message?: string // server-message: text JMRI sent unprompted
+  level?: MessageLevel // server-message: how JMRI classed it
 }
 
 // Singleton state
@@ -94,7 +99,7 @@ const powerByPrefix = ref<Map<string, PowerState>>(new Map())
 function emitJmriEvent(ev: JmriEvent) {
   // Reassign to a fresh object so Vue watchers see the change even if names happen
   // to match a prior event.
-  lastEvent.value = { kind: ev.kind, names: [...ev.names], message: ev.message }
+  lastEvent.value = { kind: ev.kind, names: [...ev.names], message: ev.message, level: ev.level }
 }
 
 // powerCapable is false for connections known not to supply track power and undefined when
@@ -112,9 +117,13 @@ async function discoverCommandStations(): Promise<CommandStation[]> {
 }
 
 // Unsolicited text JMRI pushes to clients (the 'notification' event); blank messages are ignored.
-export function serverMessageEvent(data: { message?: unknown } | null | undefined): JmriEvent | null {
+export function serverMessageEvent(data: { message?: unknown; type?: unknown } | null | undefined): JmriEvent | null {
   const message = typeof data?.message === 'string' ? data.message.trim() : ''
-  return message ? { kind: 'server-message', names: [], message } : null
+  if (!message) return null
+  const level: MessageLevel = typeof data?.type === 'string' && MESSAGE_LEVELS.includes(data.type)
+    ? data.type as MessageLevel
+    : 'info'
+  return { kind: 'server-message', names: [], message, level }
 }
 
 // JMRI reports UNKNOWN while a power command is in flight, then the real state a moment later
