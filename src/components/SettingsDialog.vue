@@ -38,6 +38,16 @@
           </div>
         </section>
 
+        <section class="space-y-2">
+          <h3 class="text-xs uppercase tracking-wide text-neutral-500">DC cabs</h3>
+          <label class="text-xs text-neutral-400 block mb-1">Roster group for DC cab slots</label>
+          <UInput v-model="form.dcGroup" placeholder="dc" class="w-full" data-testid="settings-dc-group" />
+          <p class="text-xs text-neutral-500">
+            Roster entries in this group are driven as DC: they move only once a PWM frequency is confirmed.
+            Cab addresses 30–33 count as DC even when not in the group.
+          </p>
+        </section>
+
         <label class="flex items-center gap-2 text-neutral-300 cursor-pointer">
           <UCheckbox v-model="form.debug" />
           Debug logging
@@ -136,7 +146,7 @@ const { discoveredStations } = useJmri()
 const stations = computed(() => discoveredStations.value)
 const hidden = computed(() => cfg.hiddenStations.value)
 
-const form = reactive({ host: '', port: String(DEFAULT_PORT), secure: false, haUrl: '', haToken: '', haArea: '', debug: false })
+const form = reactive({ host: '', port: String(DEFAULT_PORT), secure: false, haUrl: '', haToken: '', haArea: '', debug: false, dcGroup: '' })
 const needsReload = ref(false)
 const includeToken = ref(false)
 const pending = ref<ParseResult | null>(null)
@@ -152,6 +162,7 @@ function loadForm() {
   form.haToken = homeAssistant?.token ?? ''
   form.haArea = homeAssistant?.area ?? ''
   form.debug = cfg.debug.value
+  form.dcGroup = cfg.dcGroup.value
   needsReload.value = false
   pending.value = null
   confirmReset.value = false
@@ -172,6 +183,7 @@ function saveSettings() {
     jmri,
     homeAssistant: haUrl ? { url: haUrl, token: form.haToken, area: form.haArea.trim() } : undefined,
     debug: form.debug || undefined,
+    dcGroup: form.dcGroup.trim() || undefined,
   })
   const after = cfg.config.value
   needsReload.value =

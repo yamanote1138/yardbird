@@ -75,6 +75,7 @@ export function useConfig() {
     tabs:           computed(() => config.value.tabs),
     debug:          computed(() => config.value.debug ?? false),
     hiddenStations: computed(() => config.value.hiddenStations ?? []),
+    dcGroup:        computed(() => config.value.dcGroup ?? ''),
     // Ready to connect: a JMRI host is set, or mock mode is on
     configured:     computed(() => !!config.value.jmri.host || isMockMode()),
     update,

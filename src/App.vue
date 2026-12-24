@@ -133,7 +133,7 @@ import { useWidgetConfig } from '@/composables/useWidgetConfig'
 const cfg = useConfig()
 const { editMode, toggle: toggleEditMode, exit: exitEditMode } = useEditMode()
 const wc = useWidgetConfig()
-const { initialize, disconnect, fetchRoster, fetchRosterGroups, isConnected, connectionState, railroadName, setHiddenStations, lastEvent: jmriLastEvent } = useJmri()
+const { initialize, disconnect, fetchRoster, fetchRosterGroups, isConnected, connectionState, railroadName, setHiddenStations, setDcGroup, lastEvent: jmriLastEvent } = useJmri()
 const ha = useHomeAssistant()
 const toast = useToast()
 
@@ -252,6 +252,9 @@ watch(railroadName, (newName) => {
 
 // Command stations the user hid in Settings
 watch(cfg.hiddenStations, (prefixes) => setHiddenStations(prefixes), { immediate: true })
+
+// Roster group that marks DC cab slots
+watch(cfg.dcGroup, (name) => setDcGroup(name), { immediate: true })
 
 const handleConnect = async () => {
   const jmri = cfg.jmri.value

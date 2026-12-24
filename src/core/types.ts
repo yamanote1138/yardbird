@@ -61,5 +61,6 @@ export interface Config {
   jmri: JmriConfig
   homeAssistant?: HomeAssistantConfig   // present means enabled
   hiddenStations?: string[]             // command station prefixes hidden from the header
+  dcGroup?: string                      // roster group that marks DC cab slots (default 'dc')
   tabs: TabConfig[]
 }

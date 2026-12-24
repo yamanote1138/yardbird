@@ -135,8 +135,6 @@ const props = defineProps<{
   throttle: Throttle
 }>()
 
-const DC_LOCO_ADDRESSES = [30, 31, 32]
-
 const PWM_BUTTONS = [
   { fn: 29, label: 'Default', icon: 'i-heroicons-signal' },
   { fn: 30, label: 'High Freq', icon: 'i-heroicons-bolt' },
@@ -162,7 +160,7 @@ const controlsDisabled = computed(() => {
   return !isConnected.value || power.value !== PowerState.ON
 })
 
-const isDcLoco = computed(() => DC_LOCO_ADDRESSES.includes(props.throttle.address))
+const isDcLoco = computed(() => props.throttle.isDc === true)
 
 const activePwmFn = computed(() => {
   for (const { fn } of PWM_BUTTONS) {

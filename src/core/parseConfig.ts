@@ -120,11 +120,14 @@ export function parseConfig(raw: unknown): ParseResult {
     ? raw.hiddenStations.filter((p): p is string => typeof p === 'string')
     : []
 
+  const dcGroup = text(raw.dcGroup).trim()
+
   const config: Config = {
     ...(raw.debug === true && { debug: true }),
     jmri: parseJmri(raw.jmri, warnings),
     ...(homeAssistant && { homeAssistant }),
     ...(hidden.length > 0 && { hiddenStations: hidden }),
+    ...(dcGroup && { dcGroup }),
     tabs: parseTabs(raw.tabs, warnings),
   }
   return { config, warnings }

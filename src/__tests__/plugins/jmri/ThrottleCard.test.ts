@@ -91,7 +91,7 @@ describe('ThrottleCard', () => {
     it('shows PWM section for address 30', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 30 }) },
+        props: { throttle: makeThrottle({ address: 30, isDc: true }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       expect(wrapper.text()).toContain('PWM Frequency')
@@ -103,7 +103,7 @@ describe('ThrottleCard', () => {
     it('shows PWM section for address 31', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 31 }) },
+        props: { throttle: makeThrottle({ address: 31, isDc: true }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       expect(wrapper.text()).toContain('PWM Frequency')
@@ -112,7 +112,7 @@ describe('ThrottleCard', () => {
     it('shows PWM section for address 32', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 32 }) },
+        props: { throttle: makeThrottle({ address: 32, isDc: true }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       expect(wrapper.text()).toContain('PWM Frequency')
@@ -133,6 +133,7 @@ describe('ThrottleCard', () => {
         props: {
           throttle: makeThrottle({
             address: 32,
+            isDc: true,
             functions: { F0: { label: 'Headlight', value: true, lockable: false } },
           }),
         },
@@ -148,6 +149,7 @@ describe('ThrottleCard', () => {
         props: {
           throttle: makeThrottle({
             address: 32,
+            isDc: true,
             functions: { F29: { label: 'Default', value: true, lockable: false } },
           }),
         },
@@ -164,6 +166,7 @@ describe('ThrottleCard', () => {
         props: {
           throttle: makeThrottle({
             address: 32,
+            isDc: true,
             functions: { F31: { label: 'Supersonic', value: true, lockable: false } },
           }),
         },
@@ -177,7 +180,7 @@ describe('ThrottleCard', () => {
     it('no PWM button is highlighted when none are active', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 32, functions: {} }) },
+        props: { throttle: makeThrottle({ address: 32, isDc: true, functions: {} }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       const buttons = wrapper.findAll('button')

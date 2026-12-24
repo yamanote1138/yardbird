@@ -129,4 +129,10 @@ describe('emptyConfig', () => {
   it('returns a fresh object each time', () => {
     expect(emptyConfig()).not.toBe(emptyConfig())
   })
+
+  it('keeps a dcGroup name and drops a blank or non-string one', () => {
+    expect(parseConfig({ jmri: { host: 'h' }, tabs: [], dcGroup: ' cabs ' }).config?.dcGroup).toBe('cabs')
+    expect(parseConfig({ jmri: { host: 'h' }, tabs: [], dcGroup: '  ' }).config?.dcGroup).toBeUndefined()
+    expect(parseConfig({ jmri: { host: 'h' }, tabs: [], dcGroup: 5 }).config?.dcGroup).toBeUndefined()
+  })
 })

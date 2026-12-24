@@ -10,6 +10,7 @@ import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, Lig
 import { JmriClient, PowerState, LightState, SensorState, RouteState } from 'jmri-client'
 import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
 import type { CommandStation } from '@/core/types'
+import { DEFAULT_DC_GROUP, DEFAULT_PWM_FUNCTION, isDcEntry } from '@/plugins/jmri/dc'
 
 // Connection state enum
 export enum ConnectionState {
@@ -83,6 +84,7 @@ let preemptiveReleaseLastNames: string[] = []
 const discoveredStations = ref<CommandStation[]>([])
 // Prefixes the user has hidden in Settings
 const hiddenStationPrefixes = ref<string[]>([])
+const dcGroup = ref(DEFAULT_DC_GROUP)
 // What the header and widgets show
 const commandStations = computed(() =>
   discoveredStations.value.filter(s => !hiddenStationPrefixes.value.includes(s.prefix))
@@ -163,7 +165,8 @@ function toRosterEntry(entry: JmriRosterEntry): RosterEntry {
     road: entry.road || '',
     number: entry.number || '',
     thumbnailUrl,
-    functionKeys
+    functionKeys,
+    groups: [...(entry.rosterGroups ?? [])]
   }
 }
 
@@ -1021,11 +1024,12 @@ export function useJmri() {
         functions,
         acquiredAt: Date.now(),
         prefix: prefix ?? '',
+        ...(isDcEntry(rosterEntry, dcGroup.value) && { isDc: true }),
       }
       jmriState.value.throttles.set(address, throttle)
 
-      if ([30, 31, 32].includes(address)) {
-        await setThrottleFunction(address, 31, true)
+      if (throttle.isDc) {
+        await setThrottleFunction(address, DEFAULT_PWM_FUNCTION, true)
       }
     } catch (error) {
       logger.error(`Failed to acquire throttle for address ${address}:`, error)
@@ -1247,6 +1251,11 @@ export function useJmri() {
     }
   }
 
+  // Name of the roster group that marks DC cab slots (blank falls back to the default)
+  function setDcGroup(name: string | undefined): void {
+    dcGroup.value = name?.trim() || DEFAULT_DC_GROUP
+  }
+
   // Hide or show command stations by prefix; the header and widgets follow at once
   function setHiddenStations(prefixes: string[]): void {
     hiddenStationPrefixes.value = [...prefixes]
@@ -1345,6 +1354,7 @@ export function useJmri() {
     initialize,
     disconnect,
     setHiddenStations,
+    setDcGroup,
     setPower,
     setThrottleSpeed,
     setThrottleDirection,

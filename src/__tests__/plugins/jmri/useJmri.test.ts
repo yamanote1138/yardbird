@@ -186,6 +186,40 @@ describe('useJmri', () => {
       expect(jmriState.value.throttles.get(3)?.functions['F31']?.value).not.toBe(true)
     })
 
+    it('treats cab 33 as DC and sets F31 on acquire', async () => {
+      const { acquireThrottle, jmriState } = await connectMock()
+      await acquireThrottle(33)
+      expect(jmriState.value.throttles.get(33)?.isDc).toBe(true)
+      await vi.waitFor(() => {
+        expect(jmriState.value.throttles.get(33)?.functions['F31']?.value).toBe(true)
+      }, { timeout: 1000 })
+    })
+
+    it('treats a roster entry in the dc group as DC whatever its address', async () => {
+      const { acquireThrottle, jmriState } = await connectMock()
+      jmriState.value.roster.set(77, { address: 77, name: 'Cab', road: '', number: '', groups: ['dc'] })
+      await acquireThrottle(77)
+      expect(jmriState.value.throttles.get(77)?.isDc).toBe(true)
+    })
+
+    it('follows a configured DC group name', async () => {
+      const { acquireThrottle, jmriState, setDcGroup } = await connectMock()
+      setDcGroup('cabs')
+      jmriState.value.roster.set(77, { address: 77, name: 'Cab', road: '', number: '', groups: ['dc'] })
+      jmriState.value.roster.set(78, { address: 78, name: 'Cab 2', road: '', number: '', groups: ['cabs'] })
+      await acquireThrottle(77)
+      await acquireThrottle(78)
+      expect(jmriState.value.throttles.get(77)?.isDc).toBeUndefined()
+      expect(jmriState.value.throttles.get(78)?.isDc).toBe(true)
+      setDcGroup('')
+    })
+
+    it('does not mark standard locos as DC', async () => {
+      const { acquireThrottle, jmriState } = await connectMock()
+      await acquireThrottle(3)
+      expect(jmriState.value.throttles.get(3)?.isDc).toBeUndefined()
+    })
+
     it('setThrottleFunction accepts F29+ without throwing', async () => {
       const { acquireThrottle, setThrottleFunction } = await connectMock()
       await acquireThrottle(32)

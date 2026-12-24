@@ -16,6 +16,7 @@ export interface RosterEntry {
   imageUrl?: string;
   thumbnailUrl?: string;
   functionKeys?: Record<string, string>; // e.g., { "F0": "Headlight", "F1": "Bell" }
+  groups?: string[]; // JMRI roster groups the entry belongs to
 }
 
 export interface Throttle extends RosterEntry {
@@ -25,6 +26,8 @@ export interface Throttle extends RosterEntry {
   functions: Record<string, ThrottleFunction>;
   acquiredAt: number; // Timestamp when throttle was acquired
   prefix?: string; // Command station connection prefix (empty string = default)
+  isDc?: boolean; // DC cab slot: moves only once a PWM function is confirmed on
+  dcFailed?: boolean; // The PWM function was not confirmed in time
 }
 
 export interface ThrottleFunction {
