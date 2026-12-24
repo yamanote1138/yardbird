@@ -158,6 +158,14 @@ watch(jmriLastEvent, (ev) => {
       icon: 'i-mdi-message-text',
       duration: 8000,
     })
+  } else if (ev.kind === 'dc-pwm-failed') {
+    toast.add({
+      title: 'PWM frequency not confirmed',
+      description: `${names} will not move until a PWM frequency is set. Check the DC cab and retry.`,
+      color: 'warning',
+      icon: 'i-mdi-alert',
+      duration: 10000,
+    })
   } else if (ev.kind === 'unexpected-disconnect-released') {
     toast.add({
       title: 'Connection lost',

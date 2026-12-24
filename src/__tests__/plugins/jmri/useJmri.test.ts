@@ -214,6 +214,34 @@ describe('useJmri', () => {
       setDcGroup('')
     })
 
+    it('refuses speed and direction on a DC cab until a PWM function is on, but always allows stop', async () => {
+      const { acquireThrottle, jmriState, setThrottleSpeed, setThrottleDirection } = await connectMock()
+      await acquireThrottle(32)
+      await vi.waitFor(() => {
+        expect(jmriState.value.throttles.get(32)?.functions['F31']?.value).toBe(true)
+      }, { timeout: 1000 })
+
+      // Pull the PWM function out from under it
+      const held = jmriState.value.throttles.get(32)!
+      jmriState.value.throttles.set(32, { ...held, functions: { ...held.functions, F31: { ...held.functions['F31'], value: false } } })
+
+      await setThrottleSpeed(32, 0.5)
+      await setThrottleDirection(32, false)
+      await new Promise(r => setTimeout(r, 100))
+      expect(jmriState.value.throttles.get(32)?.speed).toBe(0)
+      expect(jmriState.value.throttles.get(32)?.directionVerified).not.toBe(false)
+
+      // With PWM confirmed again it moves
+      jmriState.value.throttles.set(32, { ...jmriState.value.throttles.get(32)!, functions: { ...held.functions } })
+      await setThrottleSpeed(32, 0.5)
+      await vi.waitFor(() => expect(jmriState.value.throttles.get(32)?.speed).toBeCloseTo(0.5, 1), { timeout: 1000 })
+
+      // Stop is never blocked, even with PWM off
+      jmriState.value.throttles.set(32, { ...jmriState.value.throttles.get(32)!, functions: { ...held.functions, F31: { ...held.functions['F31'], value: false } } })
+      await setThrottleSpeed(32, 0)
+      await vi.waitFor(() => expect(jmriState.value.throttles.get(32)?.speed).toBe(0), { timeout: 1000 })
+    })
+
     it('does not mark standard locos as DC', async () => {
       const { acquireThrottle, jmriState } = await connectMock()
       await acquireThrottle(3)

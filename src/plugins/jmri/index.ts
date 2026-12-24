@@ -10,7 +10,7 @@ import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, Lig
 import { JmriClient, PowerState, LightState, SensorState, RouteState } from 'jmri-client'
 import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
 import type { CommandStation } from '@/core/types'
-import { DEFAULT_DC_GROUP, DEFAULT_PWM_FUNCTION, isDcEntry } from '@/plugins/jmri/dc'
+import { DEFAULT_DC_GROUP, DEFAULT_PWM_FUNCTION, PWM_CONFIRM_TIMEOUT_MS, dcStatus, hasPwmOn, isDcEntry } from '@/plugins/jmri/dc'
 
 // Connection state enum
 export enum ConnectionState {
@@ -36,7 +36,7 @@ const BRAKE_STEP_MS = 100
 
 // Event surface for the UI to subscribe to (toast notifications).
 export interface JmriEvent {
-  kind: 'preemptive-release' | 'unexpected-disconnect-released' | 'server-message'
+  kind: 'preemptive-release' | 'unexpected-disconnect-released' | 'server-message' | 'dc-pwm-failed'
   names: string[]
   message?: string // server-message: text JMRI sent unprompted
 }
@@ -613,6 +613,13 @@ export function useJmri() {
       return
     }
 
+    // A DC cab does not move until a PWM frequency is confirmed; stopping is never blocked
+    const held = jmriState.value.throttles.get(address)
+    if (speed > 0 && held && dcStatus(held) !== 'none' && dcStatus(held) !== 'ready') {
+      logger.warn(`Refusing speed ${Math.round(speed * 100)}% on DC cab ${address}: PWM frequency not confirmed`)
+      return
+    }
+
     try {
       logger.debug(`Setting throttle ${address} speed to ${Math.round(speed * 100)}%`)
       await jmriClient.setThrottleSpeed(throttleId, speed)
@@ -634,6 +641,12 @@ export function useJmri() {
     const throttleId = throttleIds.get(address)
     if (!throttleId) {
       logger.error(`No throttle acquired for address ${address}`)
+      return
+    }
+
+    const held = jmriState.value.throttles.get(address)
+    if (held && dcStatus(held) !== 'none' && dcStatus(held) !== 'ready') {
+      logger.warn(`Refusing direction change on DC cab ${address}: PWM frequency not confirmed`)
       return
     }
 
@@ -1028,13 +1041,50 @@ export function useJmri() {
       }
       jmriState.value.throttles.set(address, throttle)
 
-      if (throttle.isDc) {
-        await setThrottleFunction(address, DEFAULT_PWM_FUNCTION, true)
-      }
+      if (throttle.isDc) await confirmDcPwm(address)
     } catch (error) {
       logger.error(`Failed to acquire throttle for address ${address}:`, error)
       throw error
     }
+  }
+
+  // Wait until the throttle shows a PWM function on, or the timeout passes
+  async function waitForPwm(address: number): Promise<boolean> {
+    const deadline = Date.now() + PWM_CONFIRM_TIMEOUT_MS
+    for (;;) {
+      const held = jmriState.value.throttles.get(address)
+      if (!held) return false
+      if (hasPwmOn(held)) return true
+      if (Date.now() >= deadline) return false
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+
+  /**
+   * Send the default PWM function to a DC cab and wait for JMRI to echo it back.
+   * Until it does the cab cannot move; a failure is left for the user to retry.
+   */
+  async function confirmDcPwm(address: number): Promise<boolean> {
+    const held = jmriState.value.throttles.get(address)
+    if (!held?.isDc) return false
+    jmriState.value.throttles.set(address, { ...held, dcFailed: false })
+
+    let confirmed = false
+    try {
+      await setThrottleFunction(address, DEFAULT_PWM_FUNCTION, true)
+      confirmed = await waitForPwm(address)
+    } catch (error) {
+      logger.error(`Failed to set PWM function on DC cab ${address}:`, error)
+    }
+
+    const now = jmriState.value.throttles.get(address)
+    if (!now) return false
+    if (!confirmed) {
+      jmriState.value.throttles.set(address, { ...now, dcFailed: true })
+      logger.warn(`PWM function not confirmed on DC cab ${address}`)
+      emitJmriEvent({ kind: 'dc-pwm-failed', names: [now.name] })
+    }
+    return confirmed
   }
 
   /**
@@ -1355,6 +1405,7 @@ export function useJmri() {
     disconnect,
     setHiddenStations,
     setDcGroup,
+    confirmDcPwm,
     setPower,
     setThrottleSpeed,
     setThrottleDirection,

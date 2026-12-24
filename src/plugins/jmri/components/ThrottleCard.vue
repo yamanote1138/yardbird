@@ -35,7 +35,7 @@
             class="speed-segment flex-1 rounded transition-colors"
             :class="getSpeedButtonClass(level, index)"
             @click="setPowerLevel(index)"
-            :disabled="controlsDisabled"
+            :disabled="controlsDisabled || dcBlocked"
           >&nbsp;</button>
         </div>
 
@@ -49,7 +49,7 @@
             class="flex-1"
             :color="throttle.directionVerified ? 'primary' : 'warning'"
             @click="toggleDirection"
-            :disabled="controlsDisabled"
+            :disabled="controlsDisabled || dcBlocked"
           >
             <template #leading>
               <UIcon v-if="!throttle.directionVerified" name="i-mdi-shuffle-variant" />
@@ -84,6 +84,18 @@
     <!-- DC loco PWM frequency buttons -->
     <div v-if="isDcLoco" class="mt-2 sm:mt-3">
       <label class="text-sm mb-1 block text-neutral-300">PWM Frequency</label>
+      <p class="text-xs text-neutral-500 mb-1" data-testid="dc-note">
+        Track must be in DC mode with cab {{ throttle.address }}
+      </p>
+      <div v-if="dc === 'pending'" class="text-xs text-amber-400 mb-1" data-testid="dc-pending">
+        <UIcon name="i-heroicons-arrow-path" class="animate-spin" /> Confirming PWM frequency… speed is locked
+      </div>
+      <div v-else-if="dc === 'failed'" class="flex items-center gap-2 text-xs text-red-400 mb-1" data-testid="dc-failed">
+        PWM frequency not confirmed — speed is locked
+        <UButton size="xs" color="warning" variant="subtle" data-testid="dc-retry" @click="confirmDcPwm(throttle.address)">
+          Retry
+        </UButton>
+      </div>
       <div class="flex gap-1 md:gap-2" role="group" aria-label="PWM frequency">
         <UButton
           v-for="pwm in PWM_BUTTONS"
@@ -124,6 +136,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useJmri } from '@/plugins/jmri'
+import { dcStatus } from '@/plugins/jmri/dc'
 import { PowerState } from 'jmri-client'
 import type { Throttle } from '@/types/jmri'
 import { Direction } from '@/types/jmri'
@@ -141,7 +154,7 @@ const PWM_BUTTONS = [
   { fn: 31, label: 'Supersonic', icon: 'i-mdi-rocket-launch' },
 ] as const
 
-const { isConnected, power, setThrottleSpeed, setThrottleDirection, setThrottleFunction, releaseThrottle } = useJmri()
+const { isConnected, power, setThrottleSpeed, setThrottleDirection, setThrottleFunction, releaseThrottle, confirmDcPwm } = useJmri()
 
 const isReleasing = ref(false)
 const powerLevels = POWER_LEVELS
@@ -161,6 +174,9 @@ const controlsDisabled = computed(() => {
 })
 
 const isDcLoco = computed(() => props.throttle.isDc === true)
+const dc = computed(() => dcStatus(props.throttle))
+// A DC cab cannot be sped up or reversed until a PWM frequency is confirmed; brake and E-stop stay live
+const dcBlocked = computed(() => dc.value === 'pending' || dc.value === 'failed')
 
 const activePwmFn = computed(() => {
   for (const { fn } of PWM_BUTTONS) {
@@ -266,12 +282,11 @@ function emergencyStop() {
 
 async function selectPwmFreq(fn: number) {
   if (activePwmFn.value === fn) return
-  for (const { fn: f } of PWM_BUTTONS) {
-    if (props.throttle.functions[`F${f}`]?.value) {
-      await setThrottleFunction(props.throttle.address, f, false)
-    }
-  }
+  const previous = PWM_BUTTONS.filter(({ fn: f }) => props.throttle.functions[`F${f}`]?.value)
   await setThrottleFunction(props.throttle.address, fn, true)
+  for (const { fn: f } of previous) {
+    await setThrottleFunction(props.throttle.address, f, false)
+  }
 }
 
 function toggleFunction(functionKey: string) {
