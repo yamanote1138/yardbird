@@ -160,13 +160,14 @@
 import { ref, computed, watch, onMounted, defineComponent, h } from 'vue'
 import { useJmri } from '@/plugins/jmri'
 import { useRecentLocos, type RecentLoco } from '@/plugins/jmri/useRecentLocos'
+import { isDcEntry } from '@/plugins/jmri/dc'
 import { useConfig } from '@/core/useConfig'
 import { useWidgetConfig } from '@/composables/useWidgetConfig'
 
 const props = defineProps<{ config: Record<string, unknown> }>()
 const emit = defineEmits<{ update: [config: Record<string, unknown>] }>()
 
-const { ungroupedRoster, groupedRoster, commandStations, fetchRosterGroups, isConnected } = useJmri()
+const { ungroupedRoster, groupedRoster, commandStations, fetchRosterGroups, isConnected, dcGroupName } = useJmri()
 const { recentLocos } = useRecentLocos()
 const { tabs } = useConfig()
 const { pending } = useWidgetConfig()
@@ -232,7 +233,7 @@ const filteredGroupEntries = computed(() =>
 
 const RosterButton = defineComponent({
   props: {
-    entry: { type: Object as () => { address: number; name: string }, required: true },
+    entry: { type: Object as () => { address: number; name: string; groups?: string[] }, required: true },
     selected: { type: Number, required: true },
     disabled: { type: Boolean, default: false },
   },
@@ -250,7 +251,12 @@ const RosterButton = defineComponent({
       disabled: props.disabled,
       title: props.disabled ? 'On another throttle' : undefined,
       onClick: () => emit('select', props.entry.address),
-    }, `${props.entry.name} (${props.entry.address})`)
+    }, [
+      `${props.entry.name} (${props.entry.address})`,
+      isDcEntry(props.entry, dcGroupName?.value)
+        ? h('span', { class: 'ml-1 px-1 rounded bg-amber-500/20 text-amber-300', 'data-testid': 'dc-badge' }, 'DC')
+        : null,
+    ])
   },
 })
 

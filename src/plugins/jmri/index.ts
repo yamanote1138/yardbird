@@ -1405,6 +1405,7 @@ export function useJmri() {
     disconnect,
     setHiddenStations,
     setDcGroup,
+    dcGroupName: computed(() => dcGroup.value),
     confirmDcPwm,
     setPower,
     setThrottleSpeed,
