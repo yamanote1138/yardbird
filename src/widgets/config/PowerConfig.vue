@@ -6,9 +6,9 @@
     </div>
     <div>
       <label class="text-sm text-neutral-300 block mb-1">Connection prefix</label>
-      <div v-if="zoneOptions.length > 0" class="flex flex-wrap gap-1.5">
+      <div v-if="stationOptions.length > 0" class="flex flex-wrap gap-1.5">
         <button
-          v-for="z in zoneOptions"
+          v-for="z in stationOptions"
           :key="z.prefix"
           class="px-2 py-1 text-xs rounded border transition-colors"
           :class="prefix === z.prefix
@@ -21,7 +21,7 @@
       </div>
       <div v-else>
         <UInput v-model="prefix" placeholder="Leave empty for default connection" class="w-full" />
-        <p class="text-xs text-neutral-500 mt-1">Connect to JMRI to see available zones</p>
+        <p class="text-xs text-neutral-500 mt-1">Connect to JMRI to see available command stations</p>
       </div>
     </div>
   </div>
@@ -39,7 +39,7 @@ const { commandStations } = useJmri()
 const label  = ref<string>((props.config.label  as string) ?? '')
 const prefix = ref<string>((props.config.prefix as string) ?? '')
 
-const zoneOptions = commandStations
+const stationOptions = commandStations
 
 watch([label, prefix], ([l, p]) => {
   emit('update', { label: l, prefix: p })

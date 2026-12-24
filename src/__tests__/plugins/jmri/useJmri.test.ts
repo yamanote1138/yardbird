@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { useJmri, ConnectionState } from '@/plugins/jmri'
-import { PowerState, LightState } from 'jmri-client'
+import { useJmri, ConnectionState, nextCommandStationPower, serverMessageEvent } from '@/plugins/jmri'
+import { PowerState, LightState, SensorState } from 'jmri-client'
 
 const MOCK_SETTINGS = {
   host: 'localhost',
@@ -59,6 +59,9 @@ describe('useJmri', () => {
       disconnect()
       expect(jmriState.value.throttles.size).toBe(0)
       expect(jmriState.value.lights.size).toBe(0)
+      expect(jmriState.value.sensors.size).toBe(0)
+      expect(jmriState.value.memories.size).toBe(0)
+      expect(jmriState.value.routes.size).toBe(0)
       expect(jmriState.value.turnouts.size).toBe(0)
     })
   })
@@ -94,6 +97,37 @@ describe('useJmri', () => {
       await vi.waitFor(() => {
         expect(jmriState.value.lights.get('IL1')?.state).toBe(LightState.ON)
       }, { timeout: 3000 })
+    })
+  })
+
+  describe('sensors', () => {
+    it('populates sensors automatically on connect', async () => {
+      const { sensors, jmriState } = await connectMock()
+      await vi.waitFor(() => {
+        expect(sensors.value.length).toBeGreaterThan(0)
+      }, { timeout: 3000 })
+      expect(jmriState.value.sensors.get('IS2')?.state).toBe(SensorState.ACTIVE)
+      expect(jmriState.value.sensors.get('IS1')?.userName).toBe('Block 1 Occupancy')
+    })
+  })
+
+  describe('routes', () => {
+    it('populates routes automatically on connect', async () => {
+      const { routes, jmriState } = await connectMock()
+      await vi.waitFor(() => {
+        expect(routes.value.length).toBeGreaterThan(0)
+      }, { timeout: 3000 })
+      expect(jmriState.value.routes.has('IORTE1')).toBe(true)
+    })
+  })
+
+  describe('memories', () => {
+    it('populates memories automatically on connect', async () => {
+      const { memories, jmriState } = await connectMock()
+      await vi.waitFor(() => {
+        expect(memories.value.length).toBeGreaterThan(0)
+      }, { timeout: 3000 })
+      expect(jmriState.value.memories.has('IMSHOWSTATE')).toBe(true)
     })
   })
 
@@ -152,6 +186,68 @@ describe('useJmri', () => {
       expect(jmriState.value.throttles.get(3)?.functions['F31']?.value).not.toBe(true)
     })
 
+    it('treats cab 33 as DC and sets F31 on acquire', async () => {
+      const { acquireThrottle, jmriState } = await connectMock()
+      await acquireThrottle(33)
+      expect(jmriState.value.throttles.get(33)?.isDc).toBe(true)
+      await vi.waitFor(() => {
+        expect(jmriState.value.throttles.get(33)?.functions['F31']?.value).toBe(true)
+      }, { timeout: 1000 })
+    })
+
+    it('treats a roster entry in the dc group as DC whatever its address', async () => {
+      const { acquireThrottle, jmriState } = await connectMock()
+      jmriState.value.roster.set(77, { address: 77, name: 'Cab', road: '', number: '', groups: ['dc'] })
+      await acquireThrottle(77)
+      expect(jmriState.value.throttles.get(77)?.isDc).toBe(true)
+    })
+
+    it('follows a configured DC group name', async () => {
+      const { acquireThrottle, jmriState, setDcGroup } = await connectMock()
+      setDcGroup('cabs')
+      jmriState.value.roster.set(77, { address: 77, name: 'Cab', road: '', number: '', groups: ['dc'] })
+      jmriState.value.roster.set(78, { address: 78, name: 'Cab 2', road: '', number: '', groups: ['cabs'] })
+      await acquireThrottle(77)
+      await acquireThrottle(78)
+      expect(jmriState.value.throttles.get(77)?.isDc).toBeUndefined()
+      expect(jmriState.value.throttles.get(78)?.isDc).toBe(true)
+      setDcGroup('')
+    })
+
+    it('refuses speed and direction on a DC cab until a PWM function is on, but always allows stop', async () => {
+      const { acquireThrottle, jmriState, setThrottleSpeed, setThrottleDirection } = await connectMock()
+      await acquireThrottle(32)
+      await vi.waitFor(() => {
+        expect(jmriState.value.throttles.get(32)?.functions['F31']?.value).toBe(true)
+      }, { timeout: 1000 })
+
+      // Pull the PWM function out from under it
+      const held = jmriState.value.throttles.get(32)!
+      jmriState.value.throttles.set(32, { ...held, functions: { ...held.functions, F31: { ...held.functions['F31'], value: false } } })
+
+      await setThrottleSpeed(32, 0.5)
+      await setThrottleDirection(32, false)
+      await new Promise(r => setTimeout(r, 100))
+      expect(jmriState.value.throttles.get(32)?.speed).toBe(0)
+      expect(jmriState.value.throttles.get(32)?.directionVerified).not.toBe(false)
+
+      // With PWM confirmed again it moves
+      jmriState.value.throttles.set(32, { ...jmriState.value.throttles.get(32)!, functions: { ...held.functions } })
+      await setThrottleSpeed(32, 0.5)
+      await vi.waitFor(() => expect(jmriState.value.throttles.get(32)?.speed).toBeCloseTo(0.5, 1), { timeout: 1000 })
+
+      // Stop is never blocked, even with PWM off
+      jmriState.value.throttles.set(32, { ...jmriState.value.throttles.get(32)!, functions: { ...held.functions, F31: { ...held.functions['F31'], value: false } } })
+      await setThrottleSpeed(32, 0)
+      await vi.waitFor(() => expect(jmriState.value.throttles.get(32)?.speed).toBe(0), { timeout: 1000 })
+    })
+
+    it('does not mark standard locos as DC', async () => {
+      const { acquireThrottle, jmriState } = await connectMock()
+      await acquireThrottle(3)
+      expect(jmriState.value.throttles.get(3)?.isDc).toBeUndefined()
+    })
+
     it('setThrottleFunction accepts F29+ without throwing', async () => {
       const { acquireThrottle, setThrottleFunction } = await connectMock()
       await acquireThrottle(32)
@@ -198,5 +294,83 @@ describe('useJmri', () => {
       await fetchRosterGroups()
       expect(groupedRoster.value.length).toBe(countAfterFirst)
     })
+  })
+})
+
+describe('nextCommandStationPower', () => {
+  it('accepts a definite state', () => {
+    expect(nextCommandStationPower(PowerState.OFF, PowerState.ON)).toBe(PowerState.ON)
+    expect(nextCommandStationPower(PowerState.ON, PowerState.OFF)).toBe(PowerState.OFF)
+  })
+
+  it('ignores the transient UNKNOWN JMRI sends while a command is in flight', () => {
+    expect(nextCommandStationPower(PowerState.ON, PowerState.UNKNOWN)).toBeNull()
+    expect(nextCommandStationPower(PowerState.OFF, PowerState.UNKNOWN)).toBeNull()
+  })
+
+  it('accepts UNKNOWN when nothing definite was known', () => {
+    expect(nextCommandStationPower(undefined, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
+    expect(nextCommandStationPower(PowerState.UNKNOWN, PowerState.UNKNOWN)).toBe(PowerState.UNKNOWN)
+  })
+})
+
+describe('command stations', () => {
+  afterEach(async () => {
+    useJmri().setHiddenStations([])
+    useJmri().disconnect()
+    await new Promise(resolve => setTimeout(resolve, 50))
+  })
+
+  it('discovers the power managers JMRI reports on connect', async () => {
+    const { discoveredStations, commandStations, powerByPrefix } = await connectMock()
+    await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
+    expect(discoveredStations.value).toEqual([{ name: 'DCC-EX', prefix: 'D' }])
+    expect(commandStations.value).toEqual(discoveredStations.value)
+    await vi.waitFor(() => expect(powerByPrefix.value.get('D')).toBe(PowerState.OFF), { timeout: 3000 })
+  })
+
+  it('hides a station by prefix without forgetting it', async () => {
+    const { discoveredStations, commandStations, setHiddenStations } = await connectMock()
+    await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
+    setHiddenStations(['D'])
+    expect(commandStations.value).toEqual([])
+    expect(discoveredStations.value).toHaveLength(1)
+    setHiddenStations([])
+    expect(commandStations.value).toHaveLength(1)
+  })
+
+  it('clears discovered stations on disconnect', async () => {
+    const { discoveredStations, disconnect } = await connectMock()
+    await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
+    disconnect()
+    expect(discoveredStations.value).toEqual([])
+  })
+})
+
+describe('serverMessageEvent', () => {
+  it('turns a JMRI notification into a server-message event', () => {
+    expect(serverMessageEvent({ message: '  Layout saved  ' })).toEqual({
+      kind: 'server-message',
+      names: [],
+      message: 'Layout saved',
+      level: 'info',
+    })
+  })
+
+  it('keeps the class JMRI gave the message', () => {
+    for (const type of ['error', 'info', 'success', 'warning']) {
+      expect(serverMessageEvent({ message: 'x', type })?.level).toBe(type)
+    }
+  })
+
+  it('treats a missing or unknown class as info', () => {
+    expect(serverMessageEvent({ message: 'x' })?.level).toBe('info')
+    expect(serverMessageEvent({ message: 'x', type: 'fatal' })?.level).toBe('info')
+  })
+
+  it('ignores blank or malformed notifications', () => {
+    expect(serverMessageEvent({ message: '   ' })).toBeNull()
+    expect(serverMessageEvent({ message: 42 })).toBeNull()
+    expect(serverMessageEvent(null)).toBeNull()
   })
 })

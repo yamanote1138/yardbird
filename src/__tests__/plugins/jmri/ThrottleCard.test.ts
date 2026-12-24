@@ -91,7 +91,7 @@ describe('ThrottleCard', () => {
     it('shows PWM section for address 30', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 30 }) },
+        props: { throttle: makeThrottle({ address: 30, isDc: true }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       expect(wrapper.text()).toContain('PWM Frequency')
@@ -103,7 +103,7 @@ describe('ThrottleCard', () => {
     it('shows PWM section for address 31', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 31 }) },
+        props: { throttle: makeThrottle({ address: 31, isDc: true }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       expect(wrapper.text()).toContain('PWM Frequency')
@@ -112,7 +112,7 @@ describe('ThrottleCard', () => {
     it('shows PWM section for address 32', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 32 }) },
+        props: { throttle: makeThrottle({ address: 32, isDc: true }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       expect(wrapper.text()).toContain('PWM Frequency')
@@ -133,6 +133,7 @@ describe('ThrottleCard', () => {
         props: {
           throttle: makeThrottle({
             address: 32,
+            isDc: true,
             functions: { F0: { label: 'Headlight', value: true, lockable: false } },
           }),
         },
@@ -148,6 +149,7 @@ describe('ThrottleCard', () => {
         props: {
           throttle: makeThrottle({
             address: 32,
+            isDc: true,
             functions: { F29: { label: 'Default', value: true, lockable: false } },
           }),
         },
@@ -164,6 +166,7 @@ describe('ThrottleCard', () => {
         props: {
           throttle: makeThrottle({
             address: 32,
+            isDc: true,
             functions: { F31: { label: 'Supersonic', value: true, lockable: false } },
           }),
         },
@@ -177,7 +180,7 @@ describe('ThrottleCard', () => {
     it('no PWM button is highlighted when none are active', async () => {
       await connectMockJmri()
       const wrapper = mountWithUI(ThrottleCard, {
-        props: { throttle: makeThrottle({ address: 32, functions: {} }) },
+        props: { throttle: makeThrottle({ address: 32, isDc: true, functions: {} }) },
         global: { stubs: { LocomotiveHeader: LOCO_STUB } },
       })
       const buttons = wrapper.findAll('button')
@@ -185,6 +188,45 @@ describe('ThrottleCard', () => {
         b.text().includes('Default') || b.text().includes('High Freq') || b.text().includes('Supersonic')
       )
       pwmButtons.forEach(b => expect(b.attributes('color')).not.toBe('info'))
+    })
+  })
+
+  describe('DC PWM guard', () => {
+    const mountDc = async (over: Partial<Throttle>) => {
+      await connectMockJmri()
+      useJmri().jmriState.value.power = PowerState.ON
+      return mountWithUI(ThrottleCard, {
+        props: { throttle: makeThrottle({ address: 30, isDc: true, ...over }) },
+        global: { stubs: { LocomotiveHeader: LOCO_STUB } },
+      })
+    }
+    const speedSegments = (w: ReturnType<typeof mountWithUI>) => w.findAll('.speed-segment')
+
+    it('shows the DC mode note with the cab address', async () => {
+      const wrapper = await mountDc({ functions: { F31: { label: '', value: true, lockable: false } } })
+      expect(wrapper.find('[data-testid="dc-note"]').text()).toContain('cab 30')
+    })
+
+    it('locks speed and direction while the PWM function is unconfirmed, but not E-stop', async () => {
+      const wrapper = await mountDc({ functions: {} })
+      expect(wrapper.find('[data-testid="dc-pending"]').exists()).toBe(true)
+      speedSegments(wrapper).forEach(b => expect(b.attributes('disabled')).toBeDefined())
+      const estop = wrapper.findAll('button').find(b => b.text().includes('E-Stop'))
+      expect(estop?.attributes('disabled')).toBeUndefined()
+    })
+
+    it('offers Retry when the PWM function was not confirmed', async () => {
+      const wrapper = await mountDc({ functions: {}, dcFailed: true })
+      expect(wrapper.find('[data-testid="dc-failed"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="dc-retry"]').exists()).toBe(true)
+      speedSegments(wrapper).forEach(b => expect(b.attributes('disabled')).toBeDefined())
+    })
+
+    it('unlocks the controls once a PWM function is on', async () => {
+      const wrapper = await mountDc({ functions: { F31: { label: '', value: true, lockable: false } } })
+      expect(wrapper.find('[data-testid="dc-pending"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="dc-failed"]').exists()).toBe(false)
+      speedSegments(wrapper).forEach(b => expect(b.attributes('disabled')).toBeUndefined())
     })
   })
 })

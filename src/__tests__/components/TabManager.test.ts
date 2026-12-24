@@ -11,11 +11,6 @@ vi.mock('@/core/useConfig', () => ({
       ],
     },
     saveTabs: vi.fn(),
-    config: { value: {} },
-    loading: { value: false },
-    needsSetup: { value: false },
-    save: vi.fn(),
-    reset: vi.fn(),
   }),
 }))
 

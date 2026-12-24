@@ -79,7 +79,7 @@ describe('ThrottleConfig', () => {
 
   it('shows command station buttons when available', async () => {
     await connectMockJmri()
-    useJmri().commandStations.value = [{ name: 'DCC-EX', prefix: 'DCC' }]
+    await vi.waitFor(() => expect(useJmri().commandStations.value.length).toBeGreaterThan(0), { timeout: 3000 })
     const wrapper = mountWithUI(ThrottleConfig, { props: { config: {} } })
     expect(wrapper.text()).toContain('DCC-EX')
   })
@@ -123,6 +123,18 @@ describe('ThrottleConfig', () => {
       const wrapper = mountWithUI(ThrottleConfig, { props: { config: { address: 3 } } })
       const btn = wrapper.findAll('button').find(b => b.text() === 'E235 (11)')!
       expect(btn.attributes('disabled')).toBeDefined()
+    })
+
+    it('badges DC cab slots in the roster list', async () => {
+      await connectMockJmri()
+      const roster = useJmri().jmriState.value.roster
+      roster.set(77, { address: 77, name: 'Cab C', road: '', number: '', groups: ['dc'] })
+      roster.set(11, { address: 11, name: 'E235', road: '', number: '' })
+      const wrapper = mountWithUI(ThrottleConfig, { props: { config: { address: 3 } } })
+      const cab = wrapper.findAll('button').find(b => b.text().startsWith('Cab C (77)'))!
+      const plain = wrapper.findAll('button').find(b => b.text() === 'E235 (11)')!
+      expect(cab.find('[data-testid="dc-badge"]').exists()).toBe(true)
+      expect(plain.find('[data-testid="dc-badge"]').exists()).toBe(false)
     })
 
     it('does not disable the loco this widget already has', () => {

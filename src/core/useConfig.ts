@@ -1,107 +1,87 @@
 import { ref, computed } from 'vue'
-import { sanitize } from './useYamlConfig'
+import { parseConfig, emptyConfig } from './parseConfig'
 import { logger } from '@/utils/logger'
-import type { StoredConfig, TabConfig } from './types'
+import type { Config, TabConfig } from './types'
 
 const STORAGE_KEY = 'yardbird:config'
 
-const config = ref<StoredConfig | null>(null)
-const loading = ref(true)
-const needsSetup = ref(false)
+// ?mock in the address bar runs against built-in fixtures instead of JMRI (not saved in the config)
+export function isMockMode(): boolean {
+  return new URLSearchParams(window.location.search).has('mock')
+}
 
-function loadFromStorage(): StoredConfig | null {
+function load(): Config {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    return sanitize(JSON.parse(raw))
+    if (!raw) return emptyConfig()
+    const { config, warnings } = parseConfig(JSON.parse(raw))
+    if (warnings.length > 0) logger.warn('[Config] Repaired the saved config:', warnings)
+    return config ?? emptyConfig()
   } catch (e) {
-    logger.warn('[Config] Failed to parse localStorage config:', e)
-    return null
+    logger.warn('[Config] Could not read the saved config:', e)
+    return emptyConfig()
   }
 }
 
-function saveToStorage(cfg: StoredConfig): void {
+const config = ref<Config>(load())
+
+function persist(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(config.value))
   } catch (e) {
-    logger.error('[Config] Failed to save config to localStorage:', e)
+    logger.error('[Config] Could not save the config:', e)
   }
 }
-
-function init(): void {
-  const stored = loadFromStorage()
-  if (!stored) {
-    logger.info('[Config] No valid config in localStorage — needs setup')
-    needsSetup.value = true
-    loading.value = false
-    return
-  }
-  logger.info('[Config] Loaded from localStorage')
-  needsSetup.value = false
-  config.value = stored
-  loading.value = false
-}
-
-init()
 
 export function useConfig() {
-  function save(patch: Partial<StoredConfig>): void {
-    if (!config.value) return
+  function update(patch: Partial<Config>): void {
     config.value = { ...config.value, ...patch }
-    saveToStorage(config.value)
+    persist()
   }
 
   function saveTabs(tabs: TabConfig[]): void {
-    if (!config.value) return
-    config.value = { ...config.value, tabs }
-    saveToStorage(config.value)
+    update({ tabs })
   }
 
   function updateWidgetConfig(widgetId: string, widgetConfig: Record<string, unknown>): void {
-    if (!config.value) return
     saveTabs(config.value.tabs.map(t => ({
       ...t,
       widgets: t.widgets.map(w => w.id === widgetId ? { ...w, config: widgetConfig } : w),
     })))
   }
 
-  // Works even when needsSetup (config is null) — creates a new minimal StoredConfig.
-  function saveConnections(connections: StoredConfig['connections']): void {
-    const base = config.value ?? { version: 1 as const, connections: {}, tabs: [] }
-    config.value = { ...base, connections }
-    needsSetup.value = false
-    saveToStorage(config.value)
-  }
-
-  // Apply a config imported from YAML — replaces current config and clears needsSetup.
-  function applyImport(imported: StoredConfig): void {
-    config.value = imported
-    needsSetup.value = false
-    saveToStorage(imported)
-    logger.info('[Config] Applied imported config')
+  // Replace everything, as an import does. A file exported without the Home Assistant token
+  // keeps the token already stored for the same Home Assistant.
+  function replace(next: Config): void {
+    const current = config.value.homeAssistant
+    const keepToken = next.homeAssistant && !next.homeAssistant.token && current?.url === next.homeAssistant.url
+    config.value = keepToken
+      ? { ...next, homeAssistant: { ...next.homeAssistant!, token: current!.token } }
+      : next
+    persist()
+    logger.info('[Config] Replaced the config')
   }
 
   function reset(): void {
     localStorage.removeItem(STORAGE_KEY)
-    config.value = null
-    needsSetup.value = true
+    config.value = emptyConfig()
     logger.info('[Config] Config reset')
   }
 
   return {
-    config:        computed(() => config.value),
-    loading:       computed(() => loading.value),
-    needsSetup:    computed(() => needsSetup.value),
-    tabs:          computed(() => config.value?.tabs ?? []),
-    connections:   computed(() => config.value?.connections ?? {}),
-    jmri:          computed(() => config.value?.connections.jmri),
-    homeassistant: computed(() => config.value?.connections.homeassistant),
-    debug:         computed(() => config.value?.debug ?? false),
-    save,
+    config:         computed(() => config.value),
+    jmri:           computed(() => config.value.jmri),
+    homeAssistant:  computed(() => config.value.homeAssistant),
+    tabs:           computed(() => config.value.tabs),
+    debug:          computed(() => config.value.debug ?? false),
+    hiddenStations: computed(() => config.value.hiddenStations ?? []),
+    dcGroup:        computed(() => config.value.dcGroup ?? ''),
+    // Ready to connect: a JMRI host is set, or mock mode is on
+    configured:     computed(() => !!config.value.jmri.host || isMockMode()),
+    update,
     saveTabs,
     updateWidgetConfig,
-    saveConnections,
-    applyImport,
+    replace,
     reset,
   }
 }

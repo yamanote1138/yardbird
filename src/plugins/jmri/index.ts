@@ -5,10 +5,12 @@
 
 import { ref, computed } from 'vue'
 import { logger } from '@/utils/logger'
-import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData } from '@/types/jmri'
+import type { JmriState, Throttle, RosterEntry, Direction, ThrottleFunction, LightData, SensorData, MemoryData, RouteData } from '@/types/jmri'
 
-import { JmriClient, PowerState, LightState } from 'jmri-client'
-import type { CommandStation, CommandStationsConfig } from '@/core/types'
+import { JmriClient, PowerState, LightState, SensorState, RouteState } from 'jmri-client'
+import type { RosterEntry as JmriRosterEntry, ThrottleFunctionKey } from 'jmri-client'
+import type { CommandStation } from '@/core/types'
+import { DEFAULT_DC_GROUP, DEFAULT_PWM_FUNCTION, PWM_CONFIRM_TIMEOUT_MS, dcStatus, hasPwmOn, isDcEntry } from '@/plugins/jmri/dc'
 
 // Connection state enum
 export enum ConnectionState {
@@ -23,7 +25,6 @@ export interface JmriConnectionSettings {
   protocol: 'ws' | 'wss'
   mockEnabled: boolean
   mockDelay?: number
-  commandStationsConfig?: CommandStationsConfig
 }
 
 // Background-tab brake watchdog. JMRI's idle-kill is 30s; the heartbeat is 15s,
@@ -34,9 +35,15 @@ const BRAKE_RAMP_MS = 1500
 const BRAKE_STEP_MS = 100
 
 // Event surface for the UI to subscribe to (toast notifications).
+// The classes JMRI gives an unsolicited message
+export type MessageLevel = 'error' | 'info' | 'success' | 'warning'
+const MESSAGE_LEVELS: readonly string[] = ['error', 'info', 'success', 'warning']
+
 export interface JmriEvent {
-  kind: 'preemptive-release' | 'unexpected-disconnect-released'
+  kind: 'preemptive-release' | 'unexpected-disconnect-released' | 'server-message' | 'dc-pwm-failed'
   names: string[]
+  message?: string // server-message: text JMRI sent unprompted
+  level?: MessageLevel // server-message: how JMRI classed it
 }
 
 // Singleton state
@@ -45,7 +52,10 @@ const jmriState = ref<JmriState>({
   roster: new Map(),
   throttles: new Map(),
   turnouts: new Map(),
-  lights: new Map()
+  lights: new Map(),
+  sensors: new Map(),
+  memories: new Map(),
+  routes: new Map()
 })
 
 // Group name → resolved entries; populated by fetchRosterGroups()
@@ -56,6 +66,12 @@ const isServerOnline = ref<boolean>(true) // Browser/web server connectivity
 const railroadName = ref<string>('Model Railroad')
 const jmriVersion = ref<string>('')
 const lastEvent = ref<JmriEvent | null>(null)
+// A memory holds text, or an object for idTags/reporters/roster entries; keep it as text
+function memoryText(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
 let jmriClient: JmriClient | null = null
 let currentSettings: JmriConnectionSettings | null = null
 const throttleIds = new Map<number, string>() // address -> throttleId mapping
@@ -68,48 +84,99 @@ let hiddenWatchdogId: ReturnType<typeof setTimeout> | null = null
 let preemptiveReleaseInFlight = false
 let preemptiveReleaseLastNames: string[] = []
 
-// Command station state — populated on connect based on commandStationsConfig
-const commandStations = ref<CommandStation[]>([])
+// Every JMRI power manager that could be a command station, found on connect.
+// Connections known not to supply track power (a PR4 programmer) never appear.
+const discoveredStations = ref<CommandStation[]>([])
+// Prefixes the user has hidden in Settings
+const hiddenStationPrefixes = ref<string[]>([])
+const dcGroup = ref(DEFAULT_DC_GROUP)
+// What the header and widgets show
+const commandStations = computed(() =>
+  discoveredStations.value.filter(s => !hiddenStationPrefixes.value.includes(s.prefix))
+)
 const powerByPrefix = ref<Map<string, PowerState>>(new Map())
 
 function emitJmriEvent(ev: JmriEvent) {
   // Reassign to a fresh object so Vue watchers see the change even if names happen
   // to match a prior event.
-  lastEvent.value = { kind: ev.kind, names: [...ev.names] }
+  lastEvent.value = { kind: ev.kind, names: [...ev.names], message: ev.message, level: ev.level }
 }
 
-async function resolveCommandStations(config: CommandStationsConfig | undefined): Promise<CommandStation[]> {
-  if (!config) return []
-  if (Array.isArray(config)) return config
-  if (!config.discover) return []
+// powerCapable is false for connections known not to supply track power and undefined when
+// unknown, never true, so only an explicit false is excluded.
+async function discoverCommandStations(): Promise<CommandStation[]> {
   try {
-    const connections = await jmriClient!.getSystemConnections()
-    return (connections as any[]).map(c => ({
-      name: c.name ?? c.prefix ?? `Connection ${c.prefix}`,
-      prefix: c.prefix ?? ''
-    }))
+    const managers = await jmriClient!.listPowerManagers()
+    return managers
+      .filter(m => m.powerCapable !== false)
+      .map(m => ({ name: m.name || m.prefix, prefix: m.prefix }))
   } catch (error) {
-    logger.warn('Failed to discover system connections for power zones:', error)
+    logger.warn('Failed to discover command stations:', error)
     return []
   }
 }
 
-async function refreshAllZonePower(): Promise<void> {
-  if (!jmriClient || commandStations.value.length === 0) return
+// Unsolicited text JMRI pushes to clients (the 'notification' event); blank messages are ignored.
+export function serverMessageEvent(data: { message?: unknown; type?: unknown } | null | undefined): JmriEvent | null {
+  const message = typeof data?.message === 'string' ? data.message.trim() : ''
+  if (!message) return null
+  const level: MessageLevel = typeof data?.type === 'string' && MESSAGE_LEVELS.includes(data.type)
+    ? data.type as MessageLevel
+    : 'info'
+  return { kind: 'server-message', names: [], message, level }
+}
+
+// JMRI reports UNKNOWN while a power command is in flight, then the real state a moment later
+// (seen live on DCC-EX); keep the last definite state until it settles. Returns null to ignore the event.
+export function nextCommandStationPower(current: PowerState | undefined, incoming: PowerState): PowerState | null {
+  if (incoming === PowerState.UNKNOWN && current !== undefined && current !== PowerState.UNKNOWN) return null
+  return incoming
+}
+
+async function refreshAllCommandStationPower(): Promise<void> {
+  if (!jmriClient || discoveredStations.value.length === 0) return
   const newMap = new Map<string, PowerState>()
-  for (const zone of commandStations.value) {
+  for (const station of discoveredStations.value) {
     try {
-      const state = zone.prefix
-        ? await jmriClient.getPower(zone.prefix)
+      const state = station.prefix
+        ? await jmriClient.getPower(station.prefix)
         : await jmriClient.getPower()
-      logger.info(`[Power] Zone "${zone.name}" (prefix="${zone.prefix}") → state=${state}`)
-      newMap.set(zone.prefix, state)
+      logger.info(`[Power] Command station "${station.name}" (prefix="${station.prefix}") → state=${state}`)
+      newMap.set(station.prefix, state)
     } catch (err) {
-      logger.warn(`[Power] Zone "${zone.name}" (prefix="${zone.prefix}") query failed:`, err)
-      newMap.set(zone.prefix, PowerState.UNKNOWN)
+      logger.warn(`[Power] Command station "${station.name}" (prefix="${station.prefix}") query failed:`, err)
+      newMap.set(station.prefix, PowerState.UNKNOWN)
     }
   }
   powerByPrefix.value = newMap
+}
+
+/**
+ * Turn a roster entry from JMRI into the shape the UI uses.
+ * `thumbnailUrl` is undefined for an entry that has no icon (JMRI answers 404 for those).
+ */
+function toRosterEntry(entry: JmriRosterEntry): RosterEntry {
+  const address = parseInt(entry.address)
+  const thumbnailUrl = currentSettings?.mockEnabled
+    ? `/locomotives/${entry.name}.png`
+    : jmriClient?.getRosterIconUrl(entry, { maxHeight: 200 })
+
+  // Only keys with a label are shown; F0 is the headlight unless the entry says otherwise
+  const functionKeys: Record<string, string> = {}
+  for (const fn of entry.functionKeys) {
+    if (fn.label && fn.name) functionKeys[fn.name] = fn.label
+  }
+  if (!functionKeys.F0) functionKeys.F0 = 'Headlight'
+
+  return {
+    address,
+    name: entry.name || `Loco ${address}`,
+    road: entry.road || '',
+    number: entry.number || '',
+    thumbnailUrl,
+    functionKeys,
+    groups: [...(entry.rosterGroups ?? [])]
+  }
 }
 
 /**
@@ -156,9 +223,15 @@ export function useJmri() {
     })
 
     // Set up event handlers
-    jmriClient.on('connected', async () => {
+    jmriClient.on('connected', () => {
       logger.info('JMRI client connected')
       connectionState.value = ConnectionState.CONNECTED
+    })
+
+    // `ready` comes after JMRI's greeting has passed the version check, on every connect and
+    // reconnect: the time to read the state JMRI holds.
+    jmriClient.on('ready', async () => {
+      if (!jmriClient) return
 
       // Fetch initial power state
       try {
@@ -169,15 +242,15 @@ export function useJmri() {
         logger.error('Failed to get initial power state:', error)
       }
 
-      // Resolve power zones and fetch per-zone power state
+      // Resolve command stations and fetch each one's power state
       try {
-        commandStations.value = await resolveCommandStations(currentSettings?.commandStationsConfig)
-        if (commandStations.value.length > 0) {
-          logger.info(`Command stations resolved: ${commandStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
-          await refreshAllZonePower()
+        discoveredStations.value = await discoverCommandStations()
+        if (discoveredStations.value.length > 0) {
+          logger.info(`Command stations found: ${discoveredStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
+          await refreshAllCommandStationPower()
         }
       } catch (error) {
-        logger.error('Failed to resolve power zones:', error)
+        logger.error('Failed to resolve command stations:', error)
       }
 
       // Fetch turnouts
@@ -192,6 +265,33 @@ export function useJmri() {
         await fetchLights()
       } catch (error) {
         logger.error('Failed to fetch lights on connect:', error)
+      }
+
+      // Fetch sensors
+      try {
+        await fetchSensors()
+      } catch (error) {
+        logger.error('Failed to fetch sensors on connect:', error)
+      }
+
+      // Fetch memories (fast clock, show state, etc.)
+      try {
+        await fetchMemories()
+      } catch (error) {
+        logger.error('Failed to fetch memories on connect:', error)
+      }
+
+      // Fetch routes
+      try {
+        await fetchRoutes()
+      } catch (error) {
+        logger.error('Failed to fetch routes on connect:', error)
+      }
+    })
+
+    jmriClient.on('compatibility', (result) => {
+      if (result.status !== 'supported') {
+        logger.warn(`JMRI compatibility: ${result.message}`)
       }
     })
 
@@ -250,6 +350,11 @@ export function useJmri() {
       logger.error('JMRI client error:', error)
     })
 
+    jmriClient.on('notification', (data) => {
+      const ev = serverMessageEvent(data)
+      if (ev) emitJmriEvent(ev)
+    })
+
     jmriClient.on('debug', (message: string) => {
       logger.debug('[JMRI]', message)
     })
@@ -267,12 +372,19 @@ export function useJmri() {
       logger.debug('Connection state changed:', state)
     })
 
-    jmriClient.on('power:changed', (state: any) => {
-      logger.info('Power state changed:', state === 2 ? 'ON' : state === 4 ? 'OFF' : 'UNKNOWN')
-      jmriState.value.power = state
-      // Per-zone state is managed optimistically in setPower — the event carries
-      // no prefix info and JMRI doesn't reliably respond to named power queries,
-      // so we don't re-query here to avoid clobbering the optimistic state.
+    jmriClient.on('power:changed', (state: PowerState, prefix?: string) => {
+      logger.info(`Power state changed${prefix !== undefined ? ` [prefix="${prefix}"]` : ''}:`, state === 2 ? 'ON' : state === 4 ? 'OFF' : 'UNKNOWN')
+
+      const isCommandStation = prefix !== undefined && discoveredStations.value.some(z => z.prefix === prefix)
+      if (isCommandStation) {
+        // setPower applies the state optimistically; this event confirms or corrects it
+        const next = nextCommandStationPower(powerByPrefix.value.get(prefix), state)
+        if (next !== null) powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, next)
+      } else if (prefix === undefined || discoveredStations.value.length === 0) {
+        jmriState.value.power = state
+      }
+      // A prefixed event for a connection that is not a configured command station is ignored
+      // so it cannot clobber the default command station's state.
     })
 
     jmriClient.on('turnout:changed', (name: string, state: any) => {
@@ -298,6 +410,37 @@ export function useJmri() {
       } else {
         jmriState.value.lights.set(name, { name, state })
       }
+    })
+
+    jmriClient.on('sensor:changed', (name: string, state: SensorState) => {
+      logger.debug(`Sensor ${name} changed to`, state)
+
+      const now = Date.now()
+      const existing = jmriState.value.sensors.get(name)
+      const lastActive = state === SensorState.ACTIVE ? now : existing?.lastActive
+      jmriState.value.sensors.set(name, {
+        ...(existing ?? { name }),
+        state,
+        lastChanged: now,
+        lastActive,
+      })
+    })
+
+    jmriClient.on('route:changed', (name: string, state: RouteState) => {
+      logger.debug(`Route ${name} changed to`, state)
+
+      const existing = jmriState.value.routes.get(name)
+      jmriState.value.routes.set(name, { ...(existing ?? { name }), state })
+    })
+
+    jmriClient.on('memory:changed', (name: string, value: unknown) => {
+      logger.debug(`Memory ${name} changed to`, value)
+
+      const existing = jmriState.value.memories.get(name)
+      jmriState.value.memories.set(name, {
+        ...(existing ?? { name }),
+        value: memoryText(value),
+      })
     })
 
     jmriClient.on('throttle:updated', (throttleId: string, data: any) => {
@@ -447,12 +590,11 @@ export function useJmri() {
       const powerState = state === 'on' ? PowerState.ON : PowerState.OFF
       await jmriClient.setPower(powerState, prefix)
 
-      if (commandStations.value.length > 0 && prefix !== undefined) {
-        // JMRI doesn't reliably return named connection power via prefix queries,
-        // so apply the state optimistically — the power:changed event confirming
-        // the command is the source of truth.
+      if (discoveredStations.value.length > 0 && prefix !== undefined) {
+        // Apply the state at once for a responsive button; the prefixed power:changed
+        // event that follows is the source of truth and corrects it if needed.
         powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, powerState)
-        // Keep jmriState.power in sync when the default zone is toggled
+        // Keep jmriState.power in sync when the default command station is toggled
         if (!prefix) jmriState.value.power = powerState
       } else {
         const actualState = await jmriClient.getPower()
@@ -480,6 +622,13 @@ export function useJmri() {
       return
     }
 
+    // A DC cab does not move until a PWM frequency is confirmed; stopping is never blocked
+    const held = jmriState.value.throttles.get(address)
+    if (speed > 0 && held && dcStatus(held) !== 'none' && dcStatus(held) !== 'ready') {
+      logger.warn(`Refusing speed ${Math.round(speed * 100)}% on DC cab ${address}: PWM frequency not confirmed`)
+      return
+    }
+
     try {
       logger.debug(`Setting throttle ${address} speed to ${Math.round(speed * 100)}%`)
       await jmriClient.setThrottleSpeed(throttleId, speed)
@@ -501,6 +650,12 @@ export function useJmri() {
     const throttleId = throttleIds.get(address)
     if (!throttleId) {
       logger.error(`No throttle acquired for address ${address}`)
+      return
+    }
+
+    const held = jmriState.value.throttles.get(address)
+    if (held && dcStatus(held) !== 'none' && dcStatus(held) !== 'ready') {
+      logger.warn(`Refusing direction change on DC cab ${address}: PWM frequency not confirmed`)
       return
     }
 
@@ -536,7 +691,7 @@ export function useJmri() {
 
     try {
       logger.debug(`Setting throttle ${address} function F${fn} to ${state ? 'ON' : 'OFF'}`)
-      await jmriClient.setThrottleFunction(throttleId, `F${fn}`, state)
+      await jmriClient.setThrottleFunction(throttleId, `F${fn}` as ThrottleFunctionKey, state)
     } catch (error) {
       logger.error('Failed to set throttle function:', error)
       throw error
@@ -545,9 +700,6 @@ export function useJmri() {
 
   /**
    * Fetch roster from JMRI
-   *
-   * Note: JMRI servers return roster entries wrapped in {type, data, id} structure.
-   * Mock mode will be fixed to match this format: https://github.com/yamanote1138/jmri-client/issues/21
    */
   async function fetchRoster() {
     if (!jmriClient || connectionState.value !== ConnectionState.CONNECTED) {
@@ -561,55 +713,9 @@ export function useJmri() {
 
       // Process roster entries (don't acquire yet)
       for (const entry of roster) {
-        // JMRI server wraps entries in {type: "rosterEntry", data: {...}, id: number} structure
-        const entryData = entry.data
-
-        const address = parseInt(entryData.address)
-
-        const httpProtocol = currentSettings?.protocol === 'wss' ? 'https' : 'http'
-        const { host, port, mockEnabled } = currentSettings ?? { host: '', port: 0, mockEnabled: false }
-
-        let thumbnailUrl: string | undefined
-
-        if (mockEnabled) {
-          thumbnailUrl = `/locomotives/${entryData.name}.png`
-        } else {
-          thumbnailUrl = entryData.icon
-            ? `${httpProtocol}://${host}:${port}${entryData.icon}`
-            : entryData.name
-            ? `${httpProtocol}://${host}:${port}/roster/${encodeURI(entryData.name)}/icon?maxHeight=200`
-            : undefined
-        }
-
-        // Extract function keys from roster entry
-        // JMRI v5.x returns functionKeys as an array: [{ name: "F0", label: "headlight", lockable: true, ... }]
-        const rawFunctionKeys = entryData.functionKeys
-        const functionKeys: Record<string, string> = {}
-
-        if (Array.isArray(rawFunctionKeys)) {
-          for (const fn of rawFunctionKeys) {
-            if (fn.label && fn.name) {
-              functionKeys[fn.name] = fn.label
-            }
-          }
-        }
-
-        // Always include F0 as Headlight if not defined
-        if (!functionKeys.F0) {
-          functionKeys.F0 = 'Headlight'
-        }
-
-        logger.debug(`Function keys for ${entryData.name}:`, functionKeys)
-
-        const rosterEntry: RosterEntry = {
-          address,
-          name: entryData.name || `Loco ${address}`,
-          road: entryData.road || '',
-          number: entryData.number || '',
-          thumbnailUrl,
-          functionKeys
-        }
-        jmriState.value.roster.set(address, rosterEntry)
+        const rosterEntry = toRosterEntry(entry)
+        logger.debug(`Function keys for ${rosterEntry.name}:`, rosterEntry.functionKeys)
+        jmriState.value.roster.set(rosterEntry.address, rosterEntry)
       }
 
       logger.info(`Loaded ${roster.length} locomotives from roster`)
@@ -640,51 +746,21 @@ export function useJmri() {
         groupedRosterEntries.value.set(group.name, [])
       }
 
-      // JMRI's WebSocket API may return all entries regardless of the group param.
-      // Fetch per group but deduplicate by address; use each entry's own rosterGroups
-      // field as ground truth for group membership.
+      // An entry can be in several groups, so it can appear in several group lists.
+      // Keep one roster entry for each address, and use the entry's own rosterGroups
+      // field as the truth for group membership.
       const seenAddresses = new Set<number>()
 
       for (const group of namedGroups) {
         const entries = await jmriClient.getRosterEntriesByGroup(group.name)
 
         for (const entry of entries) {
-          const entryData = entry.data
-          const address = parseInt(entryData.address)
-          if (seenAddresses.has(address)) continue
-          seenAddresses.add(address)
+          const rosterEntry = toRosterEntry(entry)
+          if (seenAddresses.has(rosterEntry.address)) continue
+          seenAddresses.add(rosterEntry.address)
+          jmriState.value.roster.set(rosterEntry.address, rosterEntry)
 
-          let thumbnailUrl: string | undefined
-          if (mockEnabled) {
-            thumbnailUrl = `/locomotives/${entryData.name}.png`
-          } else {
-            thumbnailUrl = entryData.icon
-              ? `${httpProtocol}://${host}:${port}${entryData.icon}`
-              : entryData.name
-              ? `${httpProtocol}://${host}:${port}/roster/${encodeURI(entryData.name)}/icon?maxHeight=200`
-              : undefined
-          }
-          const rawFunctionKeys = entryData.functionKeys
-          const functionKeys: Record<string, string> = {}
-          if (Array.isArray(rawFunctionKeys)) {
-            for (const fn of rawFunctionKeys) {
-              if (fn.label && fn.name) functionKeys[fn.name] = fn.label
-            }
-          }
-          if (!functionKeys.F0) functionKeys.F0 = 'Headlight'
-          const rosterEntry: RosterEntry = {
-            address,
-            name: entryData.name || `Loco ${address}`,
-            road: entryData.road || '',
-            number: entryData.number || '',
-            thumbnailUrl,
-            functionKeys,
-          }
-          jmriState.value.roster.set(address, rosterEntry)
-
-          // Assign to groups using the entry's own rosterGroups array
-          const entryGroupNames: string[] = Array.isArray(entryData.rosterGroups) ? entryData.rosterGroups : []
-          for (const groupName of entryGroupNames) {
+          for (const groupName of entry.rosterGroups) {
             groupedRosterEntries.value.get(groupName)?.push(rosterEntry)
           }
         }
@@ -707,16 +783,17 @@ export function useJmri() {
 
     try {
       logger.info('Fetching turnouts from JMRI')
-      const turnouts = await jmriClient.listTurnouts()
+      // watch, not list: JMRI sends a turnout's changes only to a client that has asked for it by name
+      const turnouts = await jmriClient.watchTurnouts()
 
       // Process turnout entries
       for (const turnout of turnouts) {
         const turnoutData = {
           name: turnout.name,
-          userName: turnout.userName,
+          userName: turnout.userName ?? undefined,
           state: turnout.state ?? 0, // Default to UNKNOWN
           inverted: turnout.inverted,
-          comment: turnout.comment
+          comment: turnout.comment ?? undefined
         }
         jmriState.value.turnouts.set(turnout.name, turnoutData)
       }
@@ -739,12 +816,13 @@ export function useJmri() {
 
     try {
       logger.info('Fetching lights from JMRI')
-      const lights = await jmriClient.listLights()
+      // watch, not list: see fetchTurnouts
+      const lights = await jmriClient.watchLights()
 
       for (const light of lights) {
         const lightData: LightData = {
           name: light.name,
-          userName: light.userName,
+          userName: light.userName ?? undefined,
           comment: light.comment ?? undefined,
           state: light.state ?? LightState.UNKNOWN
         }
@@ -754,6 +832,132 @@ export function useJmri() {
       logger.info(`Loaded ${lights.length} lights from JMRI`)
     } catch (error) {
       logger.error('Failed to fetch lights:', error)
+      throw error
+    }
+  }
+
+  /**
+   * Fetch sensors from JMRI and subscribe to their changes
+   */
+  async function fetchSensors() {
+    if (!jmriClient) {
+      logger.error('Cannot fetch sensors: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info('Fetching sensors from JMRI')
+      const sensors = await jmriClient.watchSensors()
+
+      for (const sensor of sensors) {
+        const previous = jmriState.value.sensors.get(sensor.name)
+        const sensorData: SensorData = {
+          name: sensor.name,
+          userName: sensor.userName ?? undefined,
+          comment: sensor.comment ?? undefined,
+          state: sensor.state ?? SensorState.UNKNOWN,
+          lastChanged: previous?.lastChanged,
+          lastActive: previous?.lastActive,
+        }
+        jmriState.value.sensors.set(sensor.name, sensorData)
+      }
+
+      logger.info(`Loaded ${sensors.length} sensors from JMRI`)
+    } catch (error) {
+      logger.error('Failed to fetch sensors:', error)
+    }
+  }
+
+  /**
+   * Fetch memories from JMRI and subscribe to their changes
+   */
+  async function fetchMemories() {
+    if (!jmriClient) {
+      logger.error('Cannot fetch memories: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info('Fetching memories from JMRI')
+      const memories = await jmriClient.watchMemories()
+
+      for (const memory of memories) {
+        jmriState.value.memories.set(memory.name, {
+          name: memory.name,
+          userName: memory.userName ?? undefined,
+          value: memoryText(memory.value),
+        })
+      }
+
+      logger.info(`Loaded ${memories.length} memories from JMRI`)
+    } catch (error) {
+      logger.error('Failed to fetch memories:', error)
+    }
+  }
+
+  /**
+   * Fetch routes from JMRI and subscribe to their changes
+   */
+  async function fetchRoutes() {
+    if (!jmriClient) {
+      logger.error('Cannot fetch routes: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info('Fetching routes from JMRI')
+      const routes = await jmriClient.watchRoutes()
+
+      for (const route of routes) {
+        jmriState.value.routes.set(route.name, {
+          name: route.name,
+          userName: route.userName ?? undefined,
+          comment: route.comment ?? undefined,
+          state: route.state ?? RouteState.UNKNOWN,
+        })
+      }
+
+      logger.info(`Loaded ${routes.length} routes from JMRI`)
+    } catch (error) {
+      logger.error('Failed to fetch routes:', error)
+    }
+  }
+
+  /**
+   * Activate a route so JMRI runs its actions
+   */
+  async function activateRoute(name: string) {
+    if (!jmriClient || connectionState.value !== ConnectionState.CONNECTED) {
+      logger.error('Cannot activate route: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info(`Activating route ${name}`)
+      await jmriClient.activateRoute(name)
+    } catch (error) {
+      logger.error(`Failed to activate route ${name}:`, error)
+      throw error
+    }
+  }
+
+  /**
+   * Set a memory's text value (null clears it)
+   */
+  async function setMemory(name: string, value: string | null) {
+    if (!jmriClient || connectionState.value !== ConnectionState.CONNECTED) {
+      logger.error('Cannot set memory: JMRI client not connected')
+      return
+    }
+
+    try {
+      logger.info(`Setting memory ${name} to`, value)
+      await jmriClient.setMemory(name, value)
+      // JMRI sends the change back; also record it now so the UI never lags
+      const existing = jmriState.value.memories.get(name)
+      jmriState.value.memories.set(name, { ...(existing ?? { name }), value })
+    } catch (error) {
+      logger.error(`Failed to set memory ${name}:`, error)
       throw error
     }
   }
@@ -816,6 +1020,9 @@ export function useJmri() {
       throttleIds.set(address, throttleId)
       logger.debug(`Acquired throttle ID: ${throttleId}`)
 
+      // JMRI's reply to the acquire holds the throttle's real speed, direction and function states
+      const initial = jmriClient.getThrottleState(throttleId)
+
       // Initialize functions from roster entry's functionKeys
       const functions: Record<string, ThrottleFunction> = {}
       logger.debug(`Initializing functions for ${rosterEntry.name} with functionKeys:`, rosterEntry.functionKeys)
@@ -824,9 +1031,8 @@ export function useJmri() {
           functions[key] = {
             label,
             lockable: false,
-            value: false
+            value: initial?.functions.get(key as ThrottleFunctionKey) ?? false
           }
-          logger.debug(`  Added function ${key}: ${label}`)
         }
       }
       logger.debug(`Total functions initialized:`, Object.keys(functions).length)
@@ -834,50 +1040,60 @@ export function useJmri() {
       // Create throttle from roster entry
       const throttle: Throttle = {
         ...rosterEntry,
-        speed: 0,
-        direction: true, // Direction.FORWARD (default, unverified)
-        directionVerified: false, // Will be verified when JMRI sends first update
+        speed: initial?.speed ?? 0,
+        direction: initial?.forward ?? true,
+        directionVerified: initial !== undefined, // JMRI reported it in the acquire reply
         functions,
         acquiredAt: Date.now(),
         prefix: prefix ?? '',
+        ...(isDcEntry(rosterEntry, dcGroup.value) && { isDc: true }),
       }
       jmriState.value.throttles.set(address, throttle)
 
-      if ([30, 31, 32].includes(address)) {
-        await setThrottleFunction(address, 31, true)
-      }
-
-      // After a short yield, read any function states JMRI sent as unsolicited
-      // updates following acquisition. jmri-client stores these in its internal
-      // throttle cache via the throttle:updated event; we sync them into our state.
-      setTimeout(() => {
-        const clientState = jmriClient?.getThrottleState(throttleId)
-        const fnMap = clientState?.functions
-        if (!(fnMap instanceof Map) || fnMap.size === 0) return
-
-        const currentThrottle = jmriState.value.throttles.get(address)
-        if (!currentThrottle) return
-
-        const updatedFunctions = { ...currentThrottle.functions }
-        let anyUpdated = false
-        for (const [key, value] of fnMap.entries()) {
-          if (updatedFunctions[key]) {
-            updatedFunctions[key] = { ...updatedFunctions[key], value: !!value }
-          } else {
-            updatedFunctions[key] = { value: !!value, label: key, lockable: false }
-          }
-          anyUpdated = true
-        }
-
-        if (anyUpdated) {
-          jmriState.value.throttles.set(address, { ...currentThrottle, functions: updatedFunctions })
-          logger.debug(`Applied initial function states for ${rosterEntry.name}`)
-        }
-      }, 200)
+      if (throttle.isDc) await confirmDcPwm(address)
     } catch (error) {
       logger.error(`Failed to acquire throttle for address ${address}:`, error)
       throw error
     }
+  }
+
+  // Wait until the throttle shows a PWM function on, or the timeout passes
+  async function waitForPwm(address: number): Promise<boolean> {
+    const deadline = Date.now() + PWM_CONFIRM_TIMEOUT_MS
+    for (;;) {
+      const held = jmriState.value.throttles.get(address)
+      if (!held) return false
+      if (hasPwmOn(held)) return true
+      if (Date.now() >= deadline) return false
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+
+  /**
+   * Send the default PWM function to a DC cab and wait for JMRI to echo it back.
+   * Until it does the cab cannot move; a failure is left for the user to retry.
+   */
+  async function confirmDcPwm(address: number): Promise<boolean> {
+    const held = jmriState.value.throttles.get(address)
+    if (!held?.isDc) return false
+    jmriState.value.throttles.set(address, { ...held, dcFailed: false })
+
+    let confirmed = false
+    try {
+      await setThrottleFunction(address, DEFAULT_PWM_FUNCTION, true)
+      confirmed = await waitForPwm(address)
+    } catch (error) {
+      logger.error(`Failed to set PWM function on DC cab ${address}:`, error)
+    }
+
+    const now = jmriState.value.throttles.get(address)
+    if (!now) return false
+    if (!confirmed) {
+      jmriState.value.throttles.set(address, { ...now, dcFailed: true })
+      logger.warn(`PWM function not confirmed on DC cab ${address}`)
+      emitJmriEvent({ kind: 'dc-pwm-failed', names: [now.name] })
+    }
+    return confirmed
   }
 
   /**
@@ -975,28 +1191,16 @@ export function useJmri() {
       return { name, brakedFrom: startSpeed }
     }
 
-    if (startSpeed > 0.01) {
-      const steps = Math.max(1, Math.ceil(BRAKE_RAMP_MS / BRAKE_STEP_MS))
-      logger.info(`Braking ${name} from ${Math.round(startSpeed * 100)}% to 0 over ${BRAKE_RAMP_MS}ms`)
-      for (let i = 1; i <= steps; i++) {
-        if (connectionState.value !== ConnectionState.CONNECTED) break
-        const t = i / steps
-        const speed = Math.max(0, startSpeed * (1 - t))
-        try {
-          await jmriClient.setThrottleSpeed(throttleId, speed)
-        } catch (err) {
-          logger.warn(`brakeAndRelease: setThrottleSpeed failed mid-brake for ${name}:`, err)
-          break
-        }
-        if (i < steps) await new Promise(r => setTimeout(r, BRAKE_STEP_MS))
-      }
-    }
-
     try {
       if (jmriClient && connectionState.value === ConnectionState.CONNECTED) {
-        await jmriClient.setThrottleSpeed(throttleId, 0)
+        if (startSpeed > 0.01) {
+          logger.info(`Braking ${name} from ${Math.round(startSpeed * 100)}% to 0 over ${BRAKE_RAMP_MS}ms`)
+        } else {
+          await jmriClient.setThrottleSpeed(throttleId, 0)
+        }
         logger.info(`Releasing throttle for ${name}`)
-        await jmriClient.releaseThrottle(throttleId)
+        // jmri-client slows a moving locomotive to a stop first, and still releases if that fails
+        await jmriClient.releaseThrottle(throttleId, { brakeMs: BRAKE_RAMP_MS, brakeStepMs: BRAKE_STEP_MS })
       }
     } catch (err) {
       logger.warn(`brakeAndRelease: release failed for ${name} (socket likely gone):`, err)
@@ -1106,12 +1310,14 @@ export function useJmri() {
     }
   }
 
-  async function applyCommandStationsConfig(config: CommandStationsConfig | undefined): Promise<void> {
-    commandStations.value = await resolveCommandStations(config)
-    if (commandStations.value.length > 0) {
-      logger.info(`Command stations updated: ${commandStations.value.map(z => `"${z.name}" (prefix="${z.prefix}")`).join(', ')}`)
-      if (jmriClient) await refreshAllZonePower()
-    }
+  // Name of the roster group that marks DC cab slots (blank falls back to the default)
+  function setDcGroup(name: string | undefined): void {
+    dcGroup.value = name?.trim() || DEFAULT_DC_GROUP
+  }
+
+  // Hide or show command stations by prefix; the header and widgets follow at once
+  function setHiddenStations(prefixes: string[]): void {
+    hiddenStationPrefixes.value = [...prefixes]
   }
 
   /**
@@ -1124,11 +1330,13 @@ export function useJmri() {
 
     logger.info('Disconnecting from JMRI')
 
-    try {
-      jmriClient.disconnect()
-    } catch (error) {
+    // Stop listening first. The client reports its close a moment after disconnect(), and by then
+    // a new client may exist: its late 'disconnected' event must not reset the new connection.
+    const closing = jmriClient
+    closing.removeAllListeners()
+    closing.disconnect().catch((error: unknown) => {
       logger.error('Error during disconnect:', error)
-    }
+    })
 
     // Remove DOM listeners so they don't leak across reconnect cycles.
     if (onVisibilityChange) {
@@ -1158,11 +1366,14 @@ export function useJmri() {
     jmriState.value.roster.clear()
     jmriState.value.turnouts.clear()
     jmriState.value.lights.clear()
+    jmriState.value.sensors.clear()
+    jmriState.value.memories.clear()
+    jmriState.value.routes.clear()
     groupedRosterEntries.value.clear()
     jmriState.value.power = 0
     railroadName.value = 'Model Railroad'
     jmriVersion.value = ''
-    commandStations.value = []
+    discoveredStations.value = []
     powerByPrefix.value = new Map()
   }
 
@@ -1174,6 +1385,7 @@ export function useJmri() {
     railroadName,
     jmriVersion,
     commandStations,
+    discoveredStations: computed(() => discoveredStations.value),
     powerByPrefix,
     lastEvent,
 
@@ -1193,11 +1405,17 @@ export function useJmri() {
     throttles: computed(() => Array.from(jmriState.value.throttles.values())),
     turnouts: computed(() => Array.from(jmriState.value.turnouts.values())),
     lights: computed(() => Array.from(jmriState.value.lights.values())),
+    sensors: computed(() => Array.from(jmriState.value.sensors.values())),
+    memories: computed(() => Array.from(jmriState.value.memories.values())),
+    routes: computed(() => Array.from(jmriState.value.routes.values())),
     power: computed(() => jmriState.value.power),
     // Methods
     initialize,
     disconnect,
-    applyCommandStationsConfig,
+    setHiddenStations,
+    setDcGroup,
+    dcGroupName: computed(() => dcGroup.value),
+    confirmDcPwm,
     setPower,
     setThrottleSpeed,
     setThrottleDirection,
@@ -1206,7 +1424,12 @@ export function useJmri() {
     fetchRosterGroups,
     fetchTurnouts,
     fetchLights,
+    fetchSensors,
+    fetchMemories,
+    fetchRoutes,
     toggleLight,
+    setMemory,
+    activateRoute,
     acquireThrottle,
     idleThrottle,
     releaseThrottle,

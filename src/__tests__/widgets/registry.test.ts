@@ -7,6 +7,10 @@ const EXPECTED_TYPES: WidgetType[] = [
   'jmri-throttle',
   'jmri-turnout',
   'jmri-light',
+  'jmri-sensor',
+  'jmri-clock',
+  'jmri-memory',
+  'jmri-route',
   'ha-entity',
 ]
 

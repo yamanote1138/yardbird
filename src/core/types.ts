@@ -1,25 +1,16 @@
+// A JMRI power manager that gets a power button. Found from JMRI on connect, never configured.
 export interface CommandStation {
   name: string
-  prefix: string  // empty string = default JMRI connection
+  prefix: string  // JMRI system connection prefix
 }
 
-// commandStations in YAML can be:
-//   - CommandStation[]          → use these explicit stations
-//   - { discover: true }        → auto-discover via getSystemConnections()
-//   - missing / { discover: false } → single default power button (fallback)
-export type CommandStationsConfig = CommandStation[] | { discover: boolean }
-
-export interface JmriPluginConfig {
-  host: string
+export interface JmriConfig {
+  host: string    // empty until first set up
   port: number
   secure?: boolean
-  mock?: boolean
-  commandStations?: CommandStationsConfig
 }
 
-export interface HomeAssistantPluginConfig {
-  enabled?: boolean
-  mock?: boolean
+export interface HomeAssistantConfig {
   url: string
   token: string
   area: string
@@ -27,12 +18,19 @@ export interface HomeAssistantPluginConfig {
 
 // ── Widget / Dashboard types ──────────────────────────────────────────────────
 
-export type WidgetType =
-  | 'jmri-power'
-  | 'jmri-throttle'
-  | 'jmri-turnout'
-  | 'jmri-light'
-  | 'ha-entity'
+export const WIDGET_TYPES = [
+  'jmri-power',
+  'jmri-throttle',
+  'jmri-turnout',
+  'jmri-light',
+  'jmri-sensor',
+  'jmri-clock',
+  'jmri-memory',
+  'jmri-route',
+  'ha-entity',
+] as const
+
+export type WidgetType = typeof WIDGET_TYPES[number]
 
 export interface WidgetGridPos {
   x: number
@@ -55,16 +53,14 @@ export interface TabConfig {
   widgets: WidgetInstance[]
 }
 
-// ── Stored / active config ────────────────────────────────────────────────────
+// ── Config ────────────────────────────────────────────────────────────────────
 
-export interface StoredConfig {
-  version: 1
+// The one shape: what is kept in localStorage, written to a config file and read back.
+export interface Config {
   debug?: boolean
-  connections: {
-    jmri?: JmriPluginConfig
-    homeassistant?: HomeAssistantPluginConfig
-  }
+  jmri: JmriConfig
+  homeAssistant?: HomeAssistantConfig   // present means enabled
+  hiddenStations?: string[]             // command station prefixes hidden from the header
+  dcGroup?: string                      // roster group that marks DC cab slots (default 'dc')
   tabs: TabConfig[]
 }
-
-

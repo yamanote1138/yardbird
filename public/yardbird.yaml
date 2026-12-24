@@ -1,27 +1,15 @@
 # YardBird configuration template
-# Import this file via the YardBird setup screen to pre-fill your connection settings.
+# The setup screen offers to import this file when it has a real host.
 # To use with Docker: volume-mount your edited copy to /config/yardbird.yaml
 
-plugins:
-  jmri:
-    host: ''                  # hostname or IP of your JMRI server
-    port: 12080               # default JMRI WebSocket port
-    # secure: false           # set true to use wss:// (requires TLS on JMRI)
-    # mock: false             # set true to run without hardware
+jmri:
+  host: ''                    # hostname or IP of your JMRI server
+  port: 12080                 # default JMRI WebSocket port
+  # secure: true              # use wss:// (requires TLS on JMRI)
 
-    # Power zone buttons shown in the header.
-    # Option 1 — explicit zones (prefix "" = default JMRI connection):
-    # commandStations:
-    #   - name: DCC
-    #     prefix: "L"
-    #   - name: Trams
-    #     prefix: D
-    # Option 2 — auto-discover from JMRI system connections:
-    # commandStations:
-    #   discover: true
-    # Option 3 — omit commandStations for a single combined power button
+# homeAssistant:
+#   url: http://homeassistant.local:8123
+#   token: ''                 # long-lived access token
+#   area: train_room          # filter entities by area
 
-  # homeassistant:
-  #   url: http://homeassistant.local:8123
-  #   token: ''          # long-lived access token
-  #   area: train_room   # filter entities by area
+tabs: []

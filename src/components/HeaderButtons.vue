@@ -47,6 +47,15 @@
     <UButton
       color="neutral"
       variant="outline"
+      @click="showSettings = true"
+      title="Settings"
+    >
+      <UIcon name="i-heroicons-cog-6-tooth" class="w-5 h-5" />
+    </UButton>
+
+    <UButton
+      color="neutral"
+      variant="outline"
       @click="showInfoModal = true"
       title="About"
     >
@@ -77,6 +86,9 @@
     </div>
   </div>
 
+  <!-- Settings -->
+  <SettingsDialog v-model:open="showSettings" @changed="emit('configChanged')" />
+
   <!-- About modal -->
   <UModal v-model:open="showInfoModal" title="About" :ui="{ content: 'max-w-sm' }">
     <template #body>
@@ -99,7 +111,7 @@
           <div class="flex justify-between gap-4">
             <dt class="text-neutral-500">JMRI host</dt>
             <dd class="text-neutral-200 font-mono">
-              {{ jmriConfig.mock ? 'mock' : `${jmriConfig.host}:${jmriConfig.port}` }}
+              {{ isMockMode() ? 'mock' : `${jmriConfig.host}:${jmriConfig.port}` }}
             </dd>
           </div>
         </template>
@@ -122,7 +134,7 @@
   <UModal v-model:open="showExitWarning" title="Power is still on" :ui="{ content: 'max-w-sm' }">
     <template #body>
       <p class="text-neutral-300 text-sm">
-        {{ activeZoneCount }} power zone{{ activeZoneCount !== 1 ? 's are' : ' is' }} still on.
+        {{ activeStationCount }} command station{{ activeStationCount !== 1 ? 's are' : ' is' }} still on.
         Turn off power before exiting?
       </p>
     </template>
@@ -139,7 +151,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useJmri, ConnectionState } from '@/plugins/jmri'
-import { useConfig } from '@/core/useConfig'
+import { useConfig, isMockMode } from '@/core/useConfig'
+import SettingsDialog from '@/components/SettingsDialog.vue'
 import { useEditMode } from '@/composables/useEditMode'
 import { useDisplayMode } from '@/composables/useDisplayMode'
 import { PowerState } from 'jmri-client'
@@ -148,6 +161,7 @@ import { version as appVersion } from '../../package.json'
 
 const emit = defineEmits<{
   logout: []
+  configChanged: []
 }>()
 
 const {
@@ -159,7 +173,7 @@ const {
 
 const cfg = useConfig()
 const jmriConfig = computed(() => cfg.jmri.value)
-const haConfig = computed(() => cfg.homeassistant.value)
+const haConfig = computed(() => cfg.homeAssistant.value)
 
 const { editMode, toggle: toggleEditMode } = useEditMode()
 const { isStandalone } = useDisplayMode()
@@ -172,6 +186,7 @@ const isBusy = ref(false)
 const isStopping = ref(false)
 const showExitWarning = ref(false)
 const showInfoModal = ref(false)
+const showSettings = ref(false)
 
 // ── Connection status ─────────────────────────────────────────────────────────
 
@@ -205,31 +220,31 @@ const statusIcon = computed(() => {
 
 // ── Combined power button ─────────────────────────────────────────────────────
 
-function zoneState(prefix: string): PowerState {
+function stationPowerState(prefix: string): PowerState {
   return powerByPrefix.value.get(prefix) ?? PowerState.UNKNOWN
 }
 
-const activeZoneCount = computed(() => {
+const activeStationCount = computed(() => {
   if (commandStations.value.length > 0) {
-    return commandStations.value.filter(z => zoneState(z.prefix) === PowerState.ON).length
+    return commandStations.value.filter(z => stationPowerState(z.prefix) === PowerState.ON).length
   }
   return power.value === PowerState.ON ? 1 : 0
 })
 
 const combinedPowerLabel = computed(() =>
-  activeZoneCount.value > 0 ? `${activeZoneCount.value} on` : 'Power'
+  activeStationCount.value > 0 ? `${activeStationCount.value} on` : 'Power'
 )
 
 const combinedPowerColor = computed(() =>
-  activeZoneCount.value > 0 ? 'primary' : 'neutral'
+  activeStationCount.value > 0 ? 'primary' : 'neutral'
 )
 
 const combinedPowerIcon = computed(() =>
-  activeZoneCount.value > 0 ? 'i-heroicons-bolt' : 'i-mdi-power'
+  activeStationCount.value > 0 ? 'i-heroicons-bolt' : 'i-mdi-power'
 )
 
 const combinedPowerTitle = computed(() => {
-  const n = activeZoneCount.value
+  const n = activeStationCount.value
   const total = commandStations.value.length
   if (total > 0) {
     return n > 0
@@ -250,7 +265,7 @@ async function setPowerAll(state: 'on' | 'off') {
 async function handleCombinedPower() {
   isBusy.value = true
   try {
-    await setPowerAll(activeZoneCount.value > 0 ? 'off' : 'on')
+    await setPowerAll(activeStationCount.value > 0 ? 'off' : 'on')
   } catch (error) {
     logger.error('Error setting power:', error)
   } finally {
@@ -261,7 +276,7 @@ async function handleCombinedPower() {
 // ── Exit ──────────────────────────────────────────────────────────────────────
 
 function handleLogout() {
-  if (activeZoneCount.value > 0) {
+  if (activeStationCount.value > 0) {
     showExitWarning.value = true
   } else {
     emit('logout')
