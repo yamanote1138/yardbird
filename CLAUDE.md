@@ -18,7 +18,7 @@ This file contains project conventions, architecture decisions, and development 
 - **Node.js 24+** required
 
 ### Current Version
-v9.0.0 — jmri-client 6, new widgets, simpler config
+v9.0.1 — throttle controls follow their command station's power
 
 ## User Context & Preferences
 
@@ -130,7 +130,8 @@ public/
 
 5. **Command Stations (power)**
    - Not configured: on connect `discoverCommandStations()` calls jmri-client's `listPowerManagers()` and keeps connections whose `powerCapable` is not `false` (it is only ever `false` or unknown, never `true`; a PR4 is `false`). The user can hide stations in Settings (`Config.hiddenStations`); `commandStations` is the visible list, `discoveredStations` is everything found
-   - Per-command-station state tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string, `""` = default connection)
+   - Per-command-station state tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string). JMRI's default connection has a real prefix too (e.g. `D`), and its power events carry it
+   - `jmriState.power` mirrors the default connection (`defaultStationPrefix`); `applyStationPower()` keeps both in step. A throttle's controls follow the power of its own command station (`Throttle.prefix`), not the default
    - JMRI does not reliably return named-connection power state via WebSocket prefix queries — command station state is applied **optimistically** after `setPower()` for an instant button, then confirmed by the prefixed event below
    - jmri-client 6 emits `power:changed (state, prefix)`; a prefixed event updates that command station only (`nextCommandStationPower` ignores the transient UNKNOWN JMRI sends while a command is in flight). Verified live on production DCC-EX (2026-12-23)
    - Programming-only connections (e.g. a PR4, prefix `L`) are not command stations: on JMRI 5.19.2 a power command to it throws a ClassCastException in JMRI (`DCCppThrottleManager` cannot be cast to `LnPr2ThrottleManager`) and JMRI closes the socket. discovery filters on `powerCapable` for this reason
@@ -381,7 +382,7 @@ All phases implemented on `feat/visual-configurator`, merged to main at v8.0.0.
 
 ## Component Test Suite — Complete
 
-41 test files, 343 tests covering all components except TabCanvas and App.vue (Gridstack/DOM-heavy). Infrastructure: `src/__tests__/setup.ts` + `src/__tests__/test-utils.ts`. See the **Component Tests** section above for patterns.
+41 test files, 346 tests covering all components except TabCanvas and App.vue (Gridstack/DOM-heavy). Infrastructure: `src/__tests__/setup.ts` + `src/__tests__/test-utils.ts`. See the **Component Tests** section above for patterns.
 
 - [x] **Phase 1** — Config persistence layer: `src/core/types.ts`, `src/core/useConfig.ts`, update `App.vue`
 - [x] **Phase 2** — Edit mode toggle: `src/composables/useEditMode.ts`, edit button in header
@@ -402,4 +403,4 @@ All phases implemented on `feat/visual-configurator`, merged to main at v8.0.0.
 
 ---
 
-*Last updated: December 2026 — v9.0.0*
+*Last updated: December 2026 — v9.0.1*

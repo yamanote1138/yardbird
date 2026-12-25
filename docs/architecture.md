@@ -150,7 +150,8 @@ Vite aliases `jmri-client` to `node_modules/jmri-client/dist/browser/jmri-client
 
 - On connect, `discoverCommandStations()` calls `listPowerManagers()` (jmri-client 6) and keeps every connection whose `powerCapable` is not `false`; this is `discoveredStations`. `powerCapable` is only ever `false` (known not to supply power, e.g. a PR4) or unknown, never `true`
 - `commandStations` is the visible list: `discoveredStations` minus the prefixes the user hid (`setHiddenStations()`, fed from `Config.hiddenStations`). Nothing about command stations is in the config except that hide list
-- Per-command-station power state is tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string)
+- Per-command-station power state is tracked in `powerByPrefix: Map<string, PowerState>` (key = prefix string). `jmriState.power` mirrors JMRI's default connection, which has a real prefix too (e.g. `D`)
+- Throttle controls follow the power of the command station that holds the throttle
 - State is applied optimistically after `setPower()` for a responsive button, then confirmed by the prefixed `power:changed` event (jmri-client 6); the transient UNKNOWN JMRI sends mid-command is ignored
 - Programming-only connections (a PR4, for example) cannot be command stations: on JMRI 5.19.2 switching one throws inside JMRI and closes the socket, which is why discovery filters on `powerCapable`
 

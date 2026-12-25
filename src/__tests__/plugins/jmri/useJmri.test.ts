@@ -339,6 +339,18 @@ describe('command stations', () => {
     expect(commandStations.value).toHaveLength(1)
   })
 
+  it('keeps the default power in step with the default command station', async () => {
+    const { discoveredStations, powerByPrefix, power, setPower } = await connectMock()
+    await vi.waitFor(() => {
+      expect(discoveredStations.value).toHaveLength(1)
+      expect(powerByPrefix.value.has('D')).toBe(true)
+    }, { timeout: 3000 })
+    await setPower('off', 'D')
+    expect(power.value).toBe(PowerState.OFF)
+    await setPower('on', 'D')
+    expect(power.value).toBe(PowerState.ON)
+  })
+
   it('clears discovered stations on disconnect', async () => {
     const { discoveredStations, disconnect } = await connectMock()
     await vi.waitFor(() => expect(discoveredStations.value.length).toBeGreaterThan(0), { timeout: 3000 })

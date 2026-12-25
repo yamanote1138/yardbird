@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mountWithUI, connectMockJmri } from '@/__tests__/test-utils'
 import ThrottleCard from '@/plugins/jmri/components/ThrottleCard.vue'
 import { useJmri } from '@/plugins/jmri'
@@ -85,6 +85,24 @@ describe('ThrottleCard', () => {
     const buttons = wrapper.findAll('button')
     const disabledButtons = buttons.filter(b => b.attributes('disabled') !== undefined)
     expect(disabledButtons.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    { station: PowerState.ON, other: PowerState.OFF, enabled: true },
+    { station: PowerState.OFF, other: PowerState.ON, enabled: false },
+  ])('follows the power of its own command station (enabled: $enabled)', async ({ station, other, enabled }) => {
+    const { jmriState, powerByPrefix } = await connectMockJmri()
+    await vi.waitFor(() => expect(powerByPrefix.value.has('D')).toBe(true), { timeout: 3000 })
+    jmriState.value.power = other
+    powerByPrefix.value = new Map([['D', other], ['E', station]])
+    const wrapper = mountWithUI(ThrottleCard, {
+      props: { throttle: makeThrottle({ prefix: 'E', functions: { F0: { label: 'Headlight', lockable: false, value: false } } }) },
+      global: { stubs: { LocomotiveHeader: LOCO_STUB } },
+    })
+    const speed = wrapper.find('.speed-segment')
+    const headlight = wrapper.findAll('button').find(b => b.text().includes('Headlight'))!
+    expect(speed.attributes('disabled') === undefined).toBe(enabled)
+    expect(headlight.attributes('disabled') === undefined).toBe(enabled)
   })
 
   describe('PWM frequency buttons (DC locos)', () => {

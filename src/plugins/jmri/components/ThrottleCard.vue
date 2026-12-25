@@ -154,7 +154,7 @@ const PWM_BUTTONS = [
   { fn: 31, label: 'Supersonic', icon: 'i-mdi-rocket-launch' },
 ] as const
 
-const { isConnected, power, setThrottleSpeed, setThrottleDirection, setThrottleFunction, releaseThrottle, confirmDcPwm } = useJmri()
+const { isConnected, power, powerByPrefix, setThrottleSpeed, setThrottleDirection, setThrottleFunction, releaseThrottle, confirmDcPwm } = useJmri()
 
 const isReleasing = ref(false)
 const powerLevels = POWER_LEVELS
@@ -168,9 +168,17 @@ const ramp = createSpeedRamp({
   msPerSegment: RAMP_TIME_PER_SEGMENT,
 })
 
+// Power of the command station that holds this throttle
+const stationPower = computed(() => {
+  if (props.throttle.prefix) {
+    return powerByPrefix.value.get(props.throttle.prefix) ?? PowerState.UNKNOWN
+  }
+  return power.value
+})
+
 // Disable controls when not connected or power is off
 const controlsDisabled = computed(() => {
-  return !isConnected.value || power.value !== PowerState.ON
+  return !isConnected.value || stationPower.value !== PowerState.ON
 })
 
 const isDcLoco = computed(() => props.throttle.isDc === true)

@@ -87,6 +87,8 @@ let preemptiveReleaseLastNames: string[] = []
 // Every JMRI power manager that could be a command station, found on connect.
 // Connections known not to supply track power (a PR4 programmer) never appear.
 const discoveredStations = ref<CommandStation[]>([])
+// Prefix of JMRI's default connection, whose state jmriState.power mirrors
+let defaultStationPrefix = ''
 // Prefixes the user has hidden in Settings
 const hiddenStationPrefixes = ref<string[]>([])
 const dcGroup = ref(DEFAULT_DC_GROUP)
@@ -107,6 +109,7 @@ function emitJmriEvent(ev: JmriEvent) {
 async function discoverCommandStations(): Promise<CommandStation[]> {
   try {
     const managers = await jmriClient!.listPowerManagers()
+    defaultStationPrefix = managers.find(m => m.default)?.prefix ?? ''
     return managers
       .filter(m => m.powerCapable !== false)
       .map(m => ({ name: m.name || m.prefix, prefix: m.prefix }))
@@ -131,6 +134,12 @@ export function serverMessageEvent(data: { message?: unknown; type?: unknown } |
 export function nextCommandStationPower(current: PowerState | undefined, incoming: PowerState): PowerState | null {
   if (incoming === PowerState.UNKNOWN && current !== undefined && current !== PowerState.UNKNOWN) return null
   return incoming
+}
+
+// Record a command station's power, keeping jmriState.power in step when it is the default one
+function applyStationPower(prefix: string, state: PowerState) {
+  powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, state)
+  if (!prefix || prefix === defaultStationPrefix) jmriState.value.power = state
 }
 
 async function refreshAllCommandStationPower(): Promise<void> {
@@ -379,7 +388,7 @@ export function useJmri() {
       if (isCommandStation) {
         // setPower applies the state optimistically; this event confirms or corrects it
         const next = nextCommandStationPower(powerByPrefix.value.get(prefix), state)
-        if (next !== null) powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, next)
+        if (next !== null) applyStationPower(prefix, next)
       } else if (prefix === undefined || discoveredStations.value.length === 0) {
         jmriState.value.power = state
       }
@@ -593,9 +602,7 @@ export function useJmri() {
       if (discoveredStations.value.length > 0 && prefix !== undefined) {
         // Apply the state at once for a responsive button; the prefixed power:changed
         // event that follows is the source of truth and corrects it if needed.
-        powerByPrefix.value = new Map(powerByPrefix.value).set(prefix, powerState)
-        // Keep jmriState.power in sync when the default command station is toggled
-        if (!prefix) jmriState.value.power = powerState
+        applyStationPower(prefix, powerState)
       } else {
         const actualState = await jmriClient.getPower()
         jmriState.value.power = actualState
@@ -1374,6 +1381,7 @@ export function useJmri() {
     railroadName.value = 'Model Railroad'
     jmriVersion.value = ''
     discoveredStations.value = []
+    defaultStationPrefix = ''
     powerByPrefix.value = new Map()
   }
 
